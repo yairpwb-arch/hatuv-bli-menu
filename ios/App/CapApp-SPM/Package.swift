@@ -25,7 +25,6 @@ let package = Package(
         .package(name: "CapacitorStatusBar", path: "..\..\..\node_modules\@capacitor\status-bar"),
         .package(name: "CapgoCapacitorPedometer", path: "..\..\..\node_modules\@capgo\capacitor-pedometer"),
         .package(name: "EbarooniCapacitorCalendar", path: "..\..\..\node_modules\@ebarooni\capacitor-calendar"),
-        .package(name: "RevenuecatPurchasesCapacitor", path: "..\..\..\node_modules\@revenuecat\purchases-capacitor"),
         .package(name: "CapacitorHealth", path: "..\..\..\node_modules\capacitor-health")
     ],
     targets: [
@@ -47,7 +46,6 @@ let package = Package(
                 .product(name: "CapacitorStatusBar", package: "CapacitorStatusBar"),
                 .product(name: "CapgoCapacitorPedometer", package: "CapgoCapacitorPedometer"),
                 .product(name: "EbarooniCapacitorCalendar", package: "EbarooniCapacitorCalendar"),
-                .product(name: "RevenuecatPurchasesCapacitor", package: "RevenuecatPurchasesCapacitor"),
                 .product(name: "CapacitorHealth", package: "CapacitorHealth")
             ]
         )

@@ -41,7 +41,6 @@
 -keep class app.capgo.pedometer.** { *; }
 -keep class dev.barooni.capacitor.calendar.** { *; }
 -keep class com.fit_up.health.capacitor.** { *; }
--keep class com.revenuecat.purchases.** { *; }
 -keep class com.equimaps.capacitor_background_geolocation.** { *; }
 -keep class com.getcapacitor.community.** { *; }
 

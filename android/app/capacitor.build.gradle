@@ -19,7 +19,6 @@ dependencies {
     implementation project(':capgo-capacitor-pedometer')
     implementation project(':ebarooni-capacitor-calendar')
     implementation project(':capacitor-health')
-    implementation project(':revenuecat-purchases-capacitor')
     implementation project(':capacitor-community-background-geolocation')
     implementation project(':capacitor-community-keep-awake')
     implementation project(':capacitor-filesystem')

@@ -23,7 +23,6 @@ const config: CapacitorConfig = {
       '@capgo/capacitor-pedometer',
       '@ebarooni/capacitor-calendar',
       'capacitor-health',
-      '@revenuecat/purchases-capacitor',
       // GPS walk: location with the screen locked (foreground service), screen on, sharing the image.
       '@capacitor-community/background-geolocation',
       '@capacitor-community/keep-awake',
