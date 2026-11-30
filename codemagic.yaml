@@ -20,6 +20,19 @@ workflows:
         bundle_identifier: com.hatovblitafrit.hatovblitafrit
 
     scripts:
+      # "xcode: latest" moved to Xcode 27, which fails compiling RevenueCat (a package,
+      # not our code). Build with the newest Xcode 26 on the machine, as before.
+      - name: Use Xcode 26
+        script: |
+          X=$(ls -d /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then
+            sudo xcode-select -s "$X/Contents/Developer"
+            echo "DEVELOPER_DIR=$X/Contents/Developer" >> $CM_ENV
+          else
+            echo "No Xcode 26 on this machine; staying on the default" ; ls -d /Applications/Xcode*.app
+          fi
+          xcodebuild -version
+
       - name: Install dependencies
         script: npm ci
 
@@ -102,6 +115,19 @@ workflows:
       node: 22
 
     scripts:
+      # "xcode: latest" moved to Xcode 27, which fails compiling RevenueCat (a package,
+      # not our code). Build with the newest Xcode 26 on the machine, as before.
+      - name: Use Xcode 26
+        script: |
+          X=$(ls -d /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then
+            sudo xcode-select -s "$X/Contents/Developer"
+            echo "DEVELOPER_DIR=$X/Contents/Developer" >> $CM_ENV
+          else
+            echo "No Xcode 26 on this machine; staying on the default" ; ls -d /Applications/Xcode*.app
+          fi
+          xcodebuild -version
+
       - name: Install dependencies
         script: npm ci
 
