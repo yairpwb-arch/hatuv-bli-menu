@@ -39,7 +39,7 @@ export async function loadPlan(db: SupabaseClient, userId: string): Promise<Plan
   if (!a) return null;
   const [{ data: plan }, { data: days }, { data: watched }] = await Promise.all([
     db.from('workout_plans').select('id, user_id').eq('id', a.plan_id).maybeSingle(),
-    db.from('workout_plan_days').select('id, day_number, name, unlocks_with').eq('plan_id', a.plan_id).order('day_number'),
+    db.from('workout_plan_days').select('id, day_number, name, unlocks_with, is_active').eq('plan_id', a.plan_id).neq('is_active', false).order('day_number'),
     db.from('content_progress').select('completed_at, program_content(unlocks)').eq('user_id', userId),
   ]);
   if (!plan) return null;
@@ -561,7 +561,7 @@ export async function openInGroup(db: SupabaseClient, chatId: string, userId: st
   const prompt = await buildPrompt(db, chatId, userId, 'בדיקת אימון: איך הולכים לך האימונים', false, undefined, undefined, REVIEW_OPEN_TASK);
   const { text, refused, model } = await runModel(db, prompt, { chatId, userId });
   if (refused) return false;
-  const { parts } = toReply(text, maxParts(model));
+  const { parts } = toReply(text, maxParts(model, chatId));
   if (!parts.length) return false;
   await deliver(db, chatId, userId, parts);
   return true;

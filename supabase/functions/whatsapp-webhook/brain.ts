@@ -12,6 +12,15 @@ import { REVIEW_END_TAG, REVIEW_START_TAG, reviewSection } from './workouts.ts';
 import { TODAY_TIME_RE, type TodayTime, readTodayTimes } from './schedule.ts';
 import { WATCHED_TAG, latestStage } from './content.ts';
 import { lessonsSection } from './lessons.ts';
+import { TEST_GROUP_ID } from '../_shared/wa.ts';
+import { RULES_WITH_SKILL, YAIR_SKILL, fixMechanics, lintModeOf, lintVoice, voiceLines } from './voiceSkill.ts';
+
+/**
+ * Being tried in the test group only: the skill "human-yair-luzon" instead of everything else
+ * about how to write (the style guide, the coaches' live answers). The coaches' corrections stay:
+ * the lessons, and the answers they rewrote or approved (bot_examples, source 'draft').
+ */
+const usesYairSkill = (chatId: string | null | undefined) => !!TEST_GROUP_ID && chatId === TEST_GROUP_ID;
 
 // Chosen after the model test (Haiku 5.5 vs Sonnet 5.5).
 export const MODEL = 'claude-sonnet-5-5';
@@ -66,7 +75,7 @@ export async function missingDays(db: SupabaseClient, userId: string): Promise<s
   const watched = new Set(((progress.data ?? []) as Row[]).map((p) => p.content_id));
   const unlocked = new Set(((content.data ?? []) as Row[]).filter((c) => watched.has(c.id)).map((c) => c.unlocks as string));
   const planId = (assignment.data as Row | null)?.plan_id;
-  const { data: dayRows } = planId ? await db.from('workout_plan_days').select('id, name, unlocks_with').eq('plan_id', planId) : { data: [] };
+  const { data: dayRows } = planId ? await db.from('workout_plan_days').select('id, name, unlocks_with, is_active').eq('plan_id', planId).neq('is_active', false) : { data: [] };
   const scheduled = new Set(((schedule.data ?? []) as Row[]).map((r) => r.plan_day_id));
   const workouts = ((dayRows ?? []) as Row[])
     .filter((d) => (!d.unlocks_with || unlocked.has(d.unlocks_with)) && !scheduled.has(d.id))
@@ -271,6 +280,17 @@ export interface Reply {
   todayTimes?: TodayTime[];
   /** He said he watched the new content ([צפה_בתכנים]). */
   watched?: boolean;
+  /** An emoji to put on his latest message ([תגובה 💪]), test group only. */
+  reaction?: string | null;
+}
+
+/** [תגובה 💪]: an emoji on the client's latest message (the skill's emoji, without 👏 and 🫣). */
+const REACTION_RE = /\[תגובה\s*([^\]\s]+)\s*\]/g;
+const REACTIONS = ['👌', '💪', '💪🏻', '🙏', '🙏🏼', '🔥', '🙌'];
+/** The first allowed reaction in the text, or null. */
+function readReaction(text: string): string | null {
+  for (const m of text.matchAll(REACTION_RE)) if (REACTIONS.includes(m[1])) return m[1];
+  return null;
 }
 
 export interface PromptParts {
@@ -297,10 +317,11 @@ export async function buildPrompt(
   extra?: string,
 ): Promise<PromptParts> {
   const day = testClient ? testClient.day : await programDay(db, userId);
+  const yair = usesYairSkill(chatId);
   const [rules, guide, examples, ctx, program, profileRow, chat, review, images, lessons] = await Promise.all([
     setting<string>(db, 'rules'),
-    setting<string>(db, 'style_guide'),
-    db.rpc('match_bot_examples', { q: latest, k: 12 }),
+    yair ? Promise.resolve(null) : setting<string>(db, 'style_guide'),
+    db.rpc('match_bot_examples', { q: latest, k: yair ? 60 : 12 }),
     testClient ? Promise.resolve(testClient.ctx) : clientContext(db, userId, day),
     fromProgram(db, latest, day),
     userId ? db.from('client_profiles').select('profile').eq('user_id', userId).maybeSingle() : Promise.resolve({ data: null }),
@@ -313,19 +334,24 @@ export async function buildPrompt(
     lessonsSection(db),
   ]);
   const ex = ((examples.data ?? []) as Row[])
+    // With the skill: only the answers the coaches corrected or approved, not their everyday answers.
+    .filter((e) => !yair || e.source === 'draft')
+    .slice(0, 12)
     .map((e, i) => `דוגמה ${i + 1}:${e.context ? `\n(לפני כן המאמן כתב: ${e.context})` : ''}\nלקוח: ${e.client}\nמאמן: ${e.coach}`)
     .join('\n\n');
   const known = ((profileRow as { data: Row | null }).data?.profile as string | undefined)?.trim();
   const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   return {
-    system: `${rules?.trim() || FALLBACK_RULES}\n\n# תדריך הסגנון של המאמנים\n${guide ?? ''}\n\n${TODAY_TIME}\n\n${WATCHED}${lessons ? `\n\n${lessons}` : ''}`,
+    system: `${yair ? RULES_WITH_SKILL : rules?.trim() || FALLBACK_RULES}\n\n${yair ? YAIR_SKILL : `# תדריך הסגנון של המאמנים\n${guide ?? ''}`}\n\n${TODAY_TIME}\n\n${WATCHED}${lessons ? `\n\n${lessons}` : ''}`,
     user:
       `# עכשיו\n${now}\n\n# נתוני הלקוח מהאפליקציה\n${ctx}\n\n` +
       (known ? `# מה שאנחנו יודעים על הלקוח\n${known}\n\n` : '') +
       (program ? `# מהתוכנית שלנו\n${program}\n\n` : '') +
       (review ? `${review}\n\n` : '') +
-      `# תשובות אמיתיות של המאמנים במצבים דומים (סגנון בלבד)\n${ex}\n\n` +
+      (yair
+        ? ex ? `# תשובות שהמאמנים תיקנו או אישרו במצבים דומים\n${ex}\n\n` : ''
+        : `# תשובות אמיתיות של המאמנים במצבים דומים (סגנון בלבד)\n${ex}\n\n`) +
       (extra ? `# נתונים להודעה הזו\n${extra}\n\n` : '') +
       `# השיחה בקבוצה (האחרונה בסוף)\n${chat || '(אין עדיין הודעות)'}\n\n` +
       (task
@@ -340,8 +366,41 @@ export async function buildPrompt(
 export async function runModel(
   db: SupabaseClient,
   prompt: PromptParts,
-  opts: { model?: string; kind?: 'reply' | 'eval' | 'review'; chatId?: string | null; userId?: string | null } = {},
-): Promise<{ text: string; refused: boolean; cost: number; model: string }> {
+  opts: ModelOpts = {},
+): Promise<ModelOut> {
+  const out = await runModelOnce(db, prompt, opts);
+  // The skill's step 3 (its linter) on an answer in the test group.
+  if ((opts.kind ?? 'reply') !== 'reply' || !usesYairSkill(opts.chatId) || !out.text || out.refused || out.text.includes('[שקט]')) return out;
+  return voiceCheck(db, prompt, opts, out);
+}
+
+type ModelOpts = { model?: string; kind?: 'reply' | 'eval' | 'review'; chatId?: string | null; userId?: string | null };
+type ModelOut = { text: string; refused: boolean; cost: number; model: string };
+
+/**
+ * The skill's linter on the answer: what's mechanical is fixed in place, anything else
+ * (a banned phrase, long messages…) goes back to the model once with the findings.
+ * The rewrite is kept only if it lints no worse.
+ */
+async function voiceCheck(db: SupabaseClient, prompt: PromptParts, opts: ModelOpts, first: ModelOut): Promise<ModelOut> {
+  const lint = (t: string) => lintVoice(voiceLines(t), lintModeOf(t));
+  const draft = fixMechanics(first.text);
+  const issues = lint(draft);
+  if (!issues.length) return { ...first, text: draft };
+  const again = await runModelOnce(db, {
+    ...prompt,
+    user:
+      `${prompt.user}\n\n# הטיוטה שכתבת\n${draft}\n\n# הבודק (scripts/lint_voice.py) מצא\n${issues.map((i) => `- ${i}`).join('\n')}\n` +
+      'כתוב את אותה תשובה מתוקנת: אותו תוכן ואותן תגיות, רק בלי מה שהבודק מצא. רק את הטקסט שיישלח.',
+  }, { ...opts, model: first.model });
+  const fixed = again.text && !again.refused ? fixMechanics(again.text) : '';
+  const better = !!fixed && !fixed.includes('[שקט]') && lint(fixed).length <= issues.length;
+  if (!better) console.log('[voice] kept the first draft:', issues.join(' | '));
+  return { ...first, text: better ? fixed : draft, cost: first.cost + again.cost };
+}
+
+/** One call to the model (no voice check). */
+async function runModelOnce(db: SupabaseClient, prompt: PromptParts, opts: ModelOpts = {}): Promise<ModelOut> {
   // The live model is bot_settings.model (switched without a deploy), else MODEL.
   const model = opts.model ?? (await setting<string>(db, 'model')) ?? MODEL;
   if (model.startsWith('gpt-')) return { ...(await runOpenAI(db, prompt, model, opts)), model };
@@ -369,7 +428,9 @@ export async function runModel(
 }
 
 /** At most this many messages in an answer (more are joined into the last one, nothing is lost). */
-export const maxParts = (model: string) => (model.startsWith('gpt-') ? 6 : 4);
+export const maxParts = (model: string, chatId?: string | null) =>
+  // The skill sends a thought as a burst of short messages.
+  usesYairSkill(chatId) ? 8 : model.startsWith('gpt-') ? 6 : 4;
 
 /**
  * An OpenAI model (the live one when bot_settings.model is gpt-*), the same prompt: the system part as
@@ -425,7 +486,10 @@ async function runOpenAI(
 
 /** Splits the model's text into messages; [שקט] → none; [העבר] noted and removed. */
 export function toReply(text: string, max = 2): Reply {
-  if (!text || text.includes('[שקט]')) return { parts: [], handoff: false };
+  // A reaction can come alone (instead of a message) or with [שקט].
+  const reaction = text ? readReaction(text) : null;
+  text = text.replace(REACTION_RE, '');
+  if (!text.trim() || text.includes('[שקט]')) return { parts: [], handoff: false, reaction };
   const handoff = text.includes(HANDOFF_TAG);
   const review = text.includes(REVIEW_END_TAG) ? 'finish' : text.includes(REVIEW_START_TAG) ? 'start' : null;
   const planRequest = text.includes(PLAN_REQUEST_TAG);
@@ -438,7 +502,7 @@ export function toReply(text: string, max = 2): Reply {
   const all = clean.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter(Boolean);
   // At most `max` messages: anything after the last joins it, so nothing is lost.
   const parts = all.length > max ? [...all.slice(0, max - 1), all.slice(max - 1).join('\n')] : all;
-  return { parts, handoff, review, planRequest, todayTimes, watched };
+  return { parts, handoff, review, planRequest, todayTimes, watched, reaction };
 }
 
 /** The bot's reply to the latest client message(s). */
@@ -454,5 +518,5 @@ export async function composeReply(
   // A refusal that the fallback didn't rescue is just silence.
   const { text, refused, model } = await runModel(db, prompt, { chatId, userId });
   if (refused) return { parts: [], handoff: false };
-  return toReply(text, maxParts(model));
+  return toReply(text, maxParts(model, chatId));
 }

@@ -51,7 +51,12 @@ export function WalkMap({
   useEffect(() => {
     if (!STYLE || !box.current) return;
     const created = createMap(box.current);
+    // The walk screen is hidden (not unmounted) while the trainee looks around the app:
+    // the map redraws at its size when it's shown again.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => box.current?.offsetWidth && created.resize()) : null;
+    ro?.observe(box.current);
     return () => {
+      ro?.disconnect();
       created.remove();
       map.current = null;
       loaded.current = false;

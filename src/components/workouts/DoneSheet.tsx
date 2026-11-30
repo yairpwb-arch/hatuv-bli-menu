@@ -6,7 +6,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { BottomSheet, SheetActions } from '@/components/ds';
-import { UNDO_DAYS } from '@/lib/activityMarks';
+import { UNDO_DAYS, type SessionExercise } from '@/lib/activityMarks';
 import { minutesLabel } from '@/lib/hebrewTime';
 import { cn } from '@/lib/utils';
 import { WEEKDAY_SHORT } from './WeekCards';
@@ -23,6 +23,8 @@ export interface DoneDetails {
   /** Sets logged in the workout; > 0 means undoing deletes them. */
   sets?: number;
   difficulty?: string | null;
+  /** The workout's exercises, sets, reps and weights. */
+  exercises?: SessionExercise[];
   manual?: boolean;
   canUndo: boolean;
 }
@@ -46,7 +48,10 @@ export function DoneSheet({
   if (d?.durationMin) rows.push(['משך', minutesLabel(Math.round(d.durationMin))]);
   if (d?.distanceKm) rows.push(['מרחק', `${d.distanceKm.toFixed(1)} ק"מ`]);
   if (d?.steps) rows.push(['צעדים', d.steps.toLocaleString('he-IL')]);
+  if (d?.exercises?.length) rows.push(['תרגילים', String(d.exercises.length)]);
   if (d?.sets) rows.push(['סטים', String(d.sets)]);
+  const totalKg = (d?.exercises ?? []).reduce((t, e) => t + e.sets.reduce((x, s) => x + s.reps * s.kg, 0), 0);
+  if (totalKg > 0) rows.push(['סך הכול הורם', `${Math.round(totalKg).toLocaleString('he-IL')} ק"ג`]);
   if (d?.difficulty) rows.push(['איך היה', d.difficulty === 'easy' ? 'קל' : d.difficulty === 'hard' ? 'קשה' : 'בינוני']);
   if (d?.manual) rows.push(['סומן', 'ידנית']);
 
@@ -69,6 +74,22 @@ export function DoneSheet({
               </div>
             ))}
           </dl>
+        )}
+        {(d?.exercises ?? []).length > 0 && (
+          <div className="mb-5 space-y-2">
+            {d!.exercises!.map((e, i) => (
+              <div key={`${e.name}-${i}`} className="rounded-inner bg-card-inner px-4 py-3">
+                <p className="mb-1.5 text-body font-semibold">{e.name}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {e.sets.map((s, j) => (
+                    <span key={j} className="rounded-pill border border-border px-2.5 py-1 text-label tabular-nums">
+                      {s.reps} חז'{s.kg > 0 ? ` · ${s.kg} ק"ג` : ''}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         )}
         {!d?.canUndo && (
           <p className="mb-4 text-label text-muted-foreground">אפשר לבטל סימון עד {UNDO_DAYS} ימים אחורה</p>

@@ -108,49 +108,10 @@ export default function AdminWorkoutBot() {
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-bold"><Bot className="h-6 w-6 text-primary" />בוט אימונים</h1>
         <p className="mt-1 text-body text-muted-foreground">
-          בונה תוכנית לכל מתאמן שמסיים את שאלון הפתיחה{since ? ` (מ-${format(new Date(since), 'd/M/yyyy')})` : ''}, לפי המסלול שלו. כל תוכנית מחכה לאישור שלכם.
+          בונה תוכנית לכל מתאמן שמסיים את שאלון הפתיחה{since ? ` (מ-${format(new Date(since), 'd/M/yyyy')})` : ''}. הוא בוחר את התבנית שלכם שהכי מתאימה לכל מתאמן, ובונה ממנה. כל תוכנית מחכה לאישור שלכם.
           {!ready && ' כדאי לכתוב לו גם את העקרונות שלכם: בלי זה הוא בוחר תרגילים לפי ידע כללי.'}
         </p>
       </div>
-
-      {/* The tracks (fixed in the code, by the questionnaire) */}
-      <Card className="space-y-3">
-        <SectionHeader title="המסלולים" icon={ClipboardList} />
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-label">
-            <thead className="text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className="py-2 text-right font-semibold">לפי השאלון</th>
-                <th className="py-2 text-right font-semibold">בנים</th>
-                <th className="py-2 text-right font-semibold">בנות</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              <tr>
-                <td className="py-2 font-semibold">לא מתאמנים כוח קבוע מעל חודשיים</td>
-                <td className="py-2">פול באדי (גב וחזה) בשבוע 5–6, ועוד אחד בשבוע 9–10</td>
-                <td className="py-2">פול באדי (רגליים ובטן) בשבוע 5–6, ועוד שניים בשבוע 9–10</td>
-              </tr>
-              <tr>
-                <td className="py-2 font-semibold">כוח מעל חודשיים, עד 2 בשבוע</td>
-                <td className="py-2">פול באדי אחד (גב וחזה), מיד</td>
-                <td className="py-2">2 פול באדי (רגליים ובטן), מיד</td>
-              </tr>
-              <tr>
-                <td className="py-2 font-semibold">כוח מעל חודשיים, 3+ בשבוע</td>
-                <td className="py-2">ABC: רגליים / חזה, יד אחורית, כתפיים / גב, יד קדמית, בטן</td>
-                <td className="py-2">LLU: רגליים ובטן ×2, פלג גוף עליון</td>
-              </tr>
-              <tr>
-                <td className="py-2 font-semibold">הצעה בשבועות 9–10</td>
-                <td className="py-2">עוד אימון מתח</td>
-                <td className="py-2">עוד אימון בטן</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p className="text-label text-muted-foreground">הבוט קובע את התרגילים בתוך כל יום, לפי השאלון של המתאמן, העקרונות והתבניות שלכם.</p>
-      </Card>
 
       {/* Waiting for a coach */}
       <Card className="space-y-3">

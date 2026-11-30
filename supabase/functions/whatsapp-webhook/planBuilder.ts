@@ -23,27 +23,16 @@ const anthropic = Deno.env.get('ANTHROPIC_API_KEY') ? new Anthropic() : null;
 const PER_RUN = 3;
 const STAGE_UNLOCK: Record<string, string | null> = { '1': 'workout_1', '2': 'workout_2', now: null };
 
-// ── The coaches' structure: which track, how many days, what each day is ─────
+// ── The structure ─────────────────────────────────────────────────────────────
 //
-// Decided here, by the questionnaire (not by the model); the model only fills
-// each day with exercises.
-//   - not training strength regularly for over two months (beginners):
-//       men   1 full body at the first workouts video, 1 more at the second;
-//       women 1 full body at the first video, 2 more at the second;
-//   - strength for over two months, up to 2 a week: open from the start,
-//       men 1 full body, women 2;
-//   - strength for over two months, 3+ a week: open from the start,
-//       at the gym: men ABC (legs / chest-triceps-shoulders / back-biceps-abs),
-//       women LLU (legs+abs, legs+abs, upper body);
-//       at home or in the park: three alternating full body workouts (A, B, C).
+// The first plan: the model picks, from the coaches' templates (workout_templates),
+// the one (or the set: A, B, C…) that fits the trainee best, by the opening
+// questionnaire, and builds from it. How many days and when each opens come
+// from the templates it picked ("נפתח בשבועות 5–6" → stage 1, "9–10" → stage 2,
+// otherwise open now). No fixed tracks in the code (removed 23.11.2026, by the partners).
 // Extras offered in weeks 9–10 (the trainee taps "add"): pull-ups (men), abs (women).
 
 interface DaySpec { stage: '1' | '2' | 'now'; focus: string }
-interface Track { key: string; label: string; days: DaySpec[] }
-
-const FULL_M = 'פול באדי: תרגילים מורכבים, דגש על גב וחזה';
-const FULL_F = 'פול באדי: תרגילים מורכבים, דגש על רגליים ובטן';
-const OTHER = ' (תרגילים אחרים מהאימונים האחרים שלו, שיגוון)';
 
 export const EXTRAS: Record<string, { label: string; days: DaySpec[] }> = {
   extra_pullups: {
@@ -55,45 +44,6 @@ export const EXTRAS: Record<string, { label: string; days: DaySpec[] }> = {
     days: [{ stage: 'now', focus: 'אימון בטן: חיזוק הבטן והליבה, מגוון (ישרה, אלכסונית, תחתונה, ייצוב), ברמה שמתאימה לה.' }],
   },
 };
-
-function trackOf(a: Row, gender: string | null | undefined): Track {
-  const female = (gender ?? a.gender) === 'female';
-  const types = Array.isArray(a.training_types) ? (a.training_types as string[]) : [];
-  const regular = a.trains === 'yes' && types.includes('strength') && (a.training_duration === '2-6m' || a.training_duration === 'gt6m');
-  const many = ['3', '4', '5+'].includes(String(a.strength_per_week ?? ''));
-  const who = female ? 'אישה' : 'גבר';
-  if (!regular) {
-    return female
-      ? { key: 'beginner_f', label: `מתחילה (לא מתאמנת כוח קבוע מעל חודשיים) · ${who}`, days: [{ stage: '1', focus: FULL_F }, { stage: '2', focus: FULL_F + OTHER }, { stage: '2', focus: FULL_F + OTHER }] }
-      : { key: 'beginner_m', label: `מתחיל (לא מתאמן כוח קבוע מעל חודשיים) · ${who}`, days: [{ stage: '1', focus: FULL_M }, { stage: '2', focus: FULL_M + OTHER }] };
-  }
-  if (!many) {
-    return female
-      ? { key: 'regular_f', label: `מתאמנת כוח מעל חודשיים, עד 2 בשבוע · ${who}`, days: [{ stage: 'now', focus: FULL_F }, { stage: 'now', focus: FULL_F + OTHER }] }
-      : { key: 'regular_m', label: `מתאמן כוח מעל חודשיים, עד 2 בשבוע · ${who}`, days: [{ stage: 'now', focus: FULL_M }] };
-  }
-  // ABC and LLU are for the gym only: 3+ a week at home or in the park is three alternating full body workouts.
-  const where = String(a.preferred_location ?? a.strength_location ?? '');
-  if (where && where !== 'gym') {
-    const full = female ? FULL_F : FULL_M;
-    return { key: female ? 'full3_f' : 'full3_m', label: `${female ? 'מתאמנת' : 'מתאמן'} כוח מעל חודשיים, 3+ בשבוע, לא בחדר כושר: 3 פול באדי מתחלפים · ${who}`, days: [
-      { stage: 'now', focus: 'A · ' + full },
-      { stage: 'now', focus: 'B · ' + full + OTHER },
-      { stage: 'now', focus: 'C · ' + full + OTHER },
-    ] };
-  }
-  return female
-    ? { key: 'llu_f', label: `מתאמנת כוח מעל חודשיים, 3+ בשבוע: LLU · ${who}`, days: [
-        { stage: 'now', focus: 'L · רגליים ובטן' },
-        { stage: 'now', focus: 'L · רגליים ובטן' + OTHER },
-        { stage: 'now', focus: 'U · פלג גוף עליון' },
-      ] }
-    : { key: 'abc_m', label: `מתאמן כוח מעל חודשיים, 3+ בשבוע: ABC · ${who}`, days: [
-        { stage: 'now', focus: 'A · רגליים' },
-        { stage: 'now', focus: 'B · חזה, יד אחורית וכתפיים' },
-        { stage: 'now', focus: 'C · גב, יד קדמית ובטן' },
-      ] };
-}
 
 const STAGE_TEXT: Record<DaySpec['stage'], string> = { '1': 'נפתח עם סרטון האימונים הראשון', '2': 'נפתח עם סרטון האימונים השני', now: 'פתוח מיד' };
 const specText = (days: DaySpec[]) => days.map((d, i) => `${i + 1}. ${d.focus} (${STAGE_TEXT[d.stage]})`).join('\n');
@@ -162,7 +112,7 @@ async function traineeText(db: SupabaseClient, userId: string) {
 const SYSTEM = `אתה המאמן הבונה תוכניות אימון של "חטוב בלי תפריט". אתה בונה תוכנית אימונים אישית למתאמן, לפי השיטה של הצוות. מאמן אנושי עובר על התוכנית ומאשר אותה לפני שהיא מגיעה למתאמן.
 
 # חובה
-- השיטה של הצוות (העקרונות והתבניות למטה) גוברת על כל ידע כללי שלך. כשיש תבנית שמתאימה למתאמן, מתחילים ממנה ומתאימים אותה אליו.
+- השיטה של הצוות (העקרונות והתבניות למטה) גוברת על כל ידע כללי שלך. בוחרים את התבנית שהכי מתאימה למתאמן, מתחילים ממנה ומתאימים אותה אליו (ציוד, רמה, פציעות). לא ממציאים מבנה אימון שאין בתבניות.
 - רק תרגילים מספריית התרגילים, לפי הקוד שלהם (L12). אין להמציא תרגילים.
 - מתאימים לציוד ולמקום (בית / חדר כושר / בחוץ), לזמן שיש לו לאימון, לניסיון ולרמה שלו (מהשאלון: כמה מתח / שכיבות סמיכה / סקוואטים הוא מצליח).
 - כאבים או מצב רפואי בשאלון: לפי העקרונות (מה אסור ומה במקום), ולא נותנים תרגיל שמעמיס על האזור. כותבים את זה במפורש בהסבר למאמן.
@@ -221,23 +171,27 @@ export async function buildDraft(db: SupabaseClient, draftId: string): Promise<R
   const refs = plan ? makeRefs(plan) : {};
   const hasDays = !!plan && plan.days.length > 0;
 
-  // The structure is fixed by the coaches' rules; the model fills in the exercises.
+  // The first plan comes from the coaches' templates (the model picks the best fit);
+  // an extra workout from weeks 9–10 has its one fixed day.
   const extra = draft.kind === 'request' && draft.request ? EXTRAS[draft.request] : undefined;
-  const track = draft.kind === 'initial' ? trackOf(who.answers, who.gender) : null;
-  const spec: DaySpec[] | null = track?.days ?? extra?.days ?? null;
-  const head = track
-    ? `המסלול שלו לפי השאלון: ${track.label}.`
-    : extra
-    ? `${extra.label}.${hasDays ? ' זה יום נוסף על הימים שכבר יש לו: לא נוגעים בהם.' : ''}`
-    : '';
-  const task = spec
+  const initial = draft.kind === 'initial';
+  const spec: DaySpec[] | null = extra?.days ?? null;
+  const task = initial
     ? [
-        head,
-        `בנה בדיוק ${spec.length} ימי אימון, בסדר הזה (ה-stage של כל יום כמו שכתוב):`,
-        specText(spec),
-        track?.key.startsWith('beginner') ? 'האימון הראשון הוא ההיכרות שלו עם אימוני כוח: פשוט, בטוח, ושאפשר להצליח בו.' : '',
+        'זו התוכנית הראשונה שלו, אחרי שאלון הפתיחה.',
+        'בחר מתוך התבניות למעלה את התבנית שהכי מתאימה לו, או את הסט שלה (A, B, C…), לפי מגדר, ניסיון באימוני כוח, כמה פעמים בשבוע, מקום וציוד, ופציעות. כתוב ב-"template" בדיוק את שמות התבניות שבחרת.',
+        'בנה יום אימון אחד לכל תבנית שבחרת, באותו סדר. ה-stage של כל יום לפי מה שכתוב בתבנית: "נפתח בשבועות 5–6" = "1"; "מהשבועות 9–10" (אימון שני או שלישי של מתחילים) = "2"; כל השאר = "now" (פתוח מיד).',
+        'לא מכניסים לתוכנית הראשונה תבניות של "הצעה בשבועות 9–10" (אימון מתח, אימון בטן נוסף).',
+        'אם הוא מתחיל: האימון הראשון הוא ההיכרות שלו עם אימוני כוח. פשוט, בטוח, ושאפשר להצליח בו.',
         'כל הימים מותאמים לתשובות שלו בשאלון: מקום, ציוד, זמן, רמה ופציעות.',
-      ].filter(Boolean).join('\n')
+      ].join('\n')
+    : spec
+    ? [
+        `${extra!.label}.${hasDays ? ' זה יום נוסף על הימים שכבר יש לו: לא נוגעים בהם.' : ''}`,
+        `בנה בדיוק ${spec.length} ימי אימון, בסדר הזה (ה-stage של כל יום כמו שכתוב), מהתבנית שמתאימה:`,
+        specText(spec),
+        'כל הימים מותאמים לתשובות שלו בשאלון: מקום, ציוד, זמן, רמה ופציעות.',
+      ].join('\n')
     : `בקשה${draft.chat_id ? ' של המתאמן בקבוצה (השיחה, מהישן לחדש)' : ' של המאמן'}:\n"""\n${draft.request ?? ''}\n"""\n` +
       `כל מה שהוא ביקש בשיחה הזו (אזור לחזק, תרגילים מסוימים, מקום, ציוד, זמן) חייב להיות באימון, ורשום ב-"asked" איך. ` +
       `גם דברים שאמר בתחילת השיחה, לא רק בהודעה האחרונה.\nבנה רק את מה שצריך: ימים חדשים עם stage "now" (נפתחים מיד), או יום שמחליף יום קיים ("replaces": "D2", עם כל התרגילים של היום החדש). ${hasDays ? 'לא נוגעים בימים שלא ביקשו לשנות.' : 'אין לו עדיין ימי אימון.'}`;
@@ -302,7 +256,8 @@ export async function buildDraft(db: SupabaseClient, draftId: string): Promise<R
     return { stage, name: String(d.name ?? 'אימון').slice(0, 80), replaces: rep, replaces_name: rep ? refs[rep].name : null, exercises };
   }).filter((d) => d.exercises.length > 0);
   if (days.length === 0) return fail('המודל לא החזיר תרגילים מהספרייה');
-  // The coaches' structure wins: as many days as the track has, each opening when it says.
+  // The first plan has nothing to replace; an extra workout is exactly its fixed day.
+  if (initial) days.forEach((d) => { d.replaces = null; d.replaces_name = null; });
   if (spec) {
     days.splice(spec.length);
     days.forEach((d, i) => {
@@ -313,7 +268,7 @@ export async function buildDraft(db: SupabaseClient, draftId: string): Promise<R
   }
 
   const asked = (Array.isArray(out.asked) ? out.asked : []).map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 8);
-  const rationale = [track ? `מסלול: ${track.label}` : extra ? extra.label : '', asked.length ? `מה שביקש ואיך זה באימון:\n${asked.map((s: string) => `• ${s}`).join('\n')}` : '', String(out.rationale ?? '').trim(), dropped.length ? `(הושמטו ${dropped.length} תרגילים שלא נמצאו בספרייה)` : ''].filter(Boolean).join('\n');
+  const rationale = [extra ? extra.label : '', asked.length ? `מה שביקש ואיך זה באימון:\n${asked.map((s: string) => `• ${s}`).join('\n')}` : '', String(out.rationale ?? '').trim(), dropped.length ? `(הושמטו ${dropped.length} תרגילים שלא נמצאו בספרייה)` : ''].filter(Boolean).join('\n');
   await db.from('bot_workout_plans').update({
     status: 'pending', plan: { days }, rationale, template: out.template ? String(out.template).slice(0, 120) : null, model: PLAN_MODEL, error: null,
   }).eq('id', draftId);

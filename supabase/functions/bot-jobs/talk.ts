@@ -11,7 +11,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { buildPrompt, composeReply, maxParts, missingDays, runModel, toReply } from '../whatsapp-webhook/brain.ts';
-import { TEST_GROUP_ID, alertHandoff, deliver, readChat, sendTyping } from '../_shared/wa.ts';
+import { TEST_GROUP_ID, alertHandoff, deliver, reactToLatest, readChat, sendTyping } from '../_shared/wa.ts';
 import { REVIEW_OPEN_TASK, afterReply, openReview, reviewDue, reviewTimeouts, startReview } from '../whatsapp-webhook/workouts.ts';
 import { requestFromGroup } from '../whatsapp-webhook/planBuilder.ts';
 import { setTodayTimes } from '../whatsapp-webhook/schedule.ts';
@@ -123,8 +123,9 @@ export async function replies(db: SupabaseClient) {
     }
     // Those messages may have queued a reply of their own: this one covers them.
     await db.from('bot_pending_replies').delete().eq('chat_id', p.chat_id).lte('first_at', seenUntil);
-    const { parts, handoff, review, planRequest, todayTimes, watched } = r;
+    const { parts, handoff, review, planRequest, todayTimes, watched, reaction } = r;
     if (handoff) await alertHandoff(db, p.chat_id, p.user_id, parts.join('\n'), true);
+    if (reaction) await reactToLatest(db, p.chat_id, reaction);
     await deliver(db, p.chat_id, p.user_id, parts);
     await afterReply(db, p.chat_id, p.user_id, review);
     // Asked for more / other workouts: the workout bot builds them, a coach approves.
@@ -148,22 +149,21 @@ const TASKS = {
   after_missed:
     'היום היה מתוכנן {item} ב-{time}, ועוד לא סומן שבוצע. שאלה עדינה אחת אם יצא לו היום, בלי לחץ ובלי אשמה. הודעה אחת.',
   friday:
-    'משוב שבועי לפני שבת, כמו שמאמן אמיתי כותב למתאמן שלו אחרי שעבר על השבוע: טבעי, אישי וזורם, לא רשימה של נתונים ולא משפטים טלגרפיים ("השבוע עשית הליכה של 30 דקות וחלבון קיבל 8" זה לא טוב). ' +
-    'אין הגבלת אורך בהודעה הזו: כתוב כמה שצריך כדי לעבור באמת על השבוע, בכמה הודעות שצריך, מופרדות ב---. ' +
-    'הוא עוד לא מילא את השאלון השבועי של השבוע, אז עוברים על השבוע לפי הנתונים מהאפליקציה: סימוני ההרגלים, צעדים, אימונים והליכות, משקל. ' +
-    '1) מה עבד טוב, ספציפי ולמה זה חשוב. ' +
-    '2) מה לא עבד: כל ההרגלים שכמעט לא סומנו השבוע, כל אחד מהם, בלי לדלג. לכל הרגל: מה קרה, ופתרון קונקרטי לשבוע הבא שמתאים לו. ' +
-    '3) בסוף: בקשה קצרה למלא את השאלון השבועי באפליקציה (2 דקות), כדי שנעבור עליו ביחד. {weight}',
+    'הודעה קצרה לפני שבת. הוא עוד לא מילא את השאלון השבועי, ובלי השאלון עוד לא יודעים איך באמת הלך השבוע. ' +
+    'לכן לא בוחרים הרגלים לעבוד עליהם, לא מזכירים הרגל שלא הלך ולא שואלים על הרגלים ספציפיים: את זה עושים אחרי שהוא ממלא. ' +
+    '1) משפט קצר וחם על השבוע. אפשר דבר אחד שבולט לטובה בנתונים (צעדים, אימון, הליכה), בלי רשימה של נתונים. ' +
+    '2) העיקר: בקשה למלא עכשיו את השאלון השבועי באפליקציה (2 דקות), כי לפיו בוחרים יחד על מה עובדים בשבוע הבא. ' +
+    '{weight}',
   days:
     'עוד לא נקבע לו יום קבוע בשבוע ל: {items}. הודעה טבעית וחמה, בלי אשמה: למה יום ושעה קבועים חשובים (כשזה קבוע, זה פשוט קורה), ' +
     'ובקשה לקבוע את זה עכשיו באפליקציה: במסך האימונים לוחצים "עריכת ימים", ובוחרים יום ושעה. מבקשים שיעדכן אותנו איזה יום בחר. שאלה אחת לכל היותר.',
   survey:
-    'הלקוח מילא עכשיו את השאלון השבועי (הציונים שלו בנתונים להודעה הזו, 1–10 לכל הרגל). עוברים איתו על השאלון כמו מאמן שקרא אותו: טבעי, אישי וזורם, לא רשימת נתונים ולא משפטים טלגרפיים. ' +
-    'אין הגבלת אורך בהודעה הזו: כמה הודעות שצריך, מופרדות ב---. ' +
-    '1) בקצרה מה הלך טוב (ציון 8 ומעלה), ספציפי. ' +
-    '2) העיקר: כל הרגל שקיבל 7 ומטה, כל אחד מהם, בלי לדלג על אף אחד. לכל הרגל: מה כנראה מפריע (לפי מה שידוע מהשיחה, מהתיק ומהנתונים), ופתרון קונקרטי אחד לשבוע הבא שמתאים לו, כמו בכללים ("כשהלקוח נתקע במכשול"). אם כל ההרגלים 8 ומעלה: מפרגנים, ובוחרים את החלש ביותר לחיזוק. ' +
-    '3) שקילה: ירידה → מפרגנים עם המספר; עלייה או בלי שינוי → בלי דרמה, עם ההסבר על תנודות. ' +
-    '4) שאלה אחת בסוף שמזיזה לפעולה, על ההרגל שהכי חשוב לשפר.',
+    'הלקוח מילא עכשיו את השאלון השבועי (הציונים שלו בנתונים להודעה הזו, 1–10 לכל הרגל). לא עוברים על כל ההרגלים ולא נותנים רשימה של ציונים. ' +
+    '1) דבר אחד שהלך הכי טוב (הציון הכי גבוה), ספציפי, בקצרה. ' +
+    '2) העיקר: בוחרים את 2 ההרגלים עם הציונים הכי נמוכים (בשוויון, סדר העדיפות: קודם אימונים וצעדים והרגלי האכילה הבסיסיים שקשורים לצלחת, ורק אחריהם שאר ההרגלים), ואומרים לו שעל שניהם עובדים השבוע. ' +
+    '3) לכל אחד מהשניים: שאלה ספציפית אחת כדי להבין למה קשה לו בו (לפי מה שידוע מהשיחה, מהתיק ומהנתונים, לא "מה קשה לך?" כללי). עוד לא נותנים פתרון: בונים אותו איתו אחרי שהוא עונה. ' +
+    '4) שקילה: ירידה → מפרגנים עם המספר; עלייה או בלי שינוי → בלי דרמה, עם ההסבר על תנודות. ' +
+    'שאר ההרגלים לא מוזכרים בכלל.',
   shabbat:
     'הודעת "שבת שלום" קצרה וטבעית, כמו שמאמן כותב: "שבת שלום, תנוח ותן בראש 💪". {trend} ' +
     'לא מציינים כמה ירד מתחילת התהליך ולא זורקים נתון שלא קשור. הודעה אחת, בלי שאלה.',
@@ -283,6 +283,7 @@ async function weekData(db: SupabaseClient, userId: string) {
   return {
     weighedToday,
     change,
+    habitsLine,
     text: [
       `שקילות ב-5 השבועות האחרונים: ${ws.map((w) => `${w.recorded_at} ${w.weight}`).join(', ') || 'אין'}.`,
       `נשקל היום: ${weighedToday ? 'כן' : 'לא'}.`,
@@ -384,8 +385,9 @@ export async function proactive(db: SupabaseClient) {
       task = TASKS.friday.replace('{weight}', w.weighedToday
         ? 'אם המשקל עלה: בלי דרמה, עם ההסבר על תנודות (כמו במדריך השקילה).'
         : 'הלקוח עוד לא נשקל היום: מזכירים בעדינות להישקל לפני השבת, ובמשוב לא מתייחסים למשקל.');
-      extra = w.text;
-      query = 'משוב שבועי, שקילה, מה עבד השבוע';
+      // Without the habit ticks: no picking habits before the survey says how the week went.
+      extra = w.text.split('\n').filter((l) => !w.habitsLine || l !== w.habitsLine).join('\n');
+      query = 'משוב שבועי, שקילה, למלא את השאלון';
     } else if (nextCandles && at(new Date(nextCandles.getTime() - 60 * MIN)) && !sentSince('shabbat', 20 * HOUR)) {
       const { data: talk } = await db.from('whatsapp_messages').select('sender, text, created_at').eq('chat_id', g.chat_id).gte('created_at', todayAt('06:00', now).toISOString());
       const msgs = (talk ?? []) as Row[];
@@ -467,8 +469,7 @@ export async function proactive(db: SupabaseClient) {
     }
     const prompt = await buildPrompt(db, g.chat_id, g.user_id, query, false, undefined, undefined, task, extra);
     const { text, refused, model } = await runModel(db, prompt, { chatId: g.chat_id, userId: g.user_id });
-    // Friday's feedback has room to go over the whole week (the survey's review has its own, above).
-    const { parts, handoff } = refused ? { parts: [], handoff: false } : toReply(text, kind === 'friday' ? 8 : maxParts(model));
+    const { parts, handoff } = refused ? { parts: [], handoff: false } : toReply(text, maxParts(model, g.chat_id));
     if (!parts.length) {
       // The opening never went out: no review hanging open.
       if (opensReview) await db.from('bot_workout_reviews').update({ status: 'cancelled', closed_at: new Date().toISOString() }).eq('user_id', g.user_id).eq('status', 'interview');

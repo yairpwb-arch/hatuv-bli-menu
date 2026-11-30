@@ -65,6 +65,20 @@ export async function sendAndLog(db: SupabaseClient, chatId: string, userId: str
   return true;
 }
 
+/** An emoji on the client's latest message in the chat (like tapping a reaction in WhatsApp). */
+export async function reactToLatest(db: SupabaseClient, chatId: string, reaction: string) {
+  const { data } = await db.from('whatsapp_messages').select('wa_message_id').eq('chat_id', chatId).eq('sender', 'client')
+    .not('wa_message_id', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (!data?.wa_message_id) return false;
+  const res = await fetch(green('sendReaction'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chatId, idMessage: data.wa_message_id, reaction }),
+  }).catch(() => null);
+  if (!res?.ok) console.error('[wa] sendReaction failed', res?.status, res ? await res.text() : '');
+  return !!res?.ok;
+}
+
 /** The bot's messages, one after the other, each "typed" for about as long as a person would (10 characters a second). */
 export async function deliver(db: SupabaseClient, chatId: string, userId: string | null, parts: string[], quick = false) {
   for (const [i, part] of parts.entries()) {

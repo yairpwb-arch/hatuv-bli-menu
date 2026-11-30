@@ -49,6 +49,8 @@ import { Bot, X } from 'lucide-react';
 import { OnboardingAnswersTab } from '@/components/admin/OnboardingAnswersTab';
 import { BodyProgressSection } from '@/components/admin/BodyProgressSection';
 import { OwnActivitiesSection } from '@/components/admin/OwnActivitiesSection';
+import { paceLabel } from '@/lib/walkTrack';
+import { TraineeWeekSchedule } from '@/components/admin/TraineeWeekSchedule';
 import { TraineePlanBot } from '@/components/admin/TraineePlanBot';
 import { BotTab, ClientDrawer, ClientHeader, DetailsTab, useClientHeader } from '@/components/admin/ClientPanel';
 
@@ -97,6 +99,8 @@ interface WorkoutPlanDay {
   name: string;
   notes: string | null;
   unlocks_with?: string | null;
+  /** Switched off: hidden from the trainee (the column may be missing on an older database). */
+  is_active?: boolean;
 }
 
 interface Exercise {
@@ -372,6 +376,7 @@ export default function AdminUsers() {
   }, [headerEl]);
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
   const [deletingDay, setDeletingDay] = useState<WorkoutPlanDay | null>(null);
+  const [deletingWalk, setDeletingWalk] = useState<AdminWalkEntry | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Add-user form
@@ -422,6 +427,8 @@ export default function AdminUsers() {
   // Workout history tab
   const [workoutSessions, setWorkoutSessions] = useState<AdminWorkoutSession[]>([]);
   const [walkHistory, setWalkHistory] = useState<{ id: string; completed_at: string }[]>([]);
+  // The walks the trainee saved that day (GPS or by hand): their numbers next to the day's walk.
+  const [walkNumbers, setWalkNumbers] = useState<Map<string, string[]>>(new Map());
   const [sessionLogsMap, setSessionLogsMap] = useState<Record<string, AdminExerciseLog[]>>({});
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
 
@@ -520,6 +527,26 @@ export default function AdminUsers() {
       .order('completed_at', { ascending: false })
       .limit(30);
     setWalkHistory((walkData || []) as { id: string; completed_at: string }[]);
+    const { data: walkActs } = await (supabase as any)
+      .from('activities')
+      .select('day, duration_min, distance_m, steps, calories, avg_pace_sec_km')
+      .eq('user_id', user.id)
+      .eq('status', 'done')
+      .in('kind', ['walk', 'hike'])
+      .order('started_at', { ascending: true })
+      .limit(200);
+    const byDay = new Map<string, string[]>();
+    for (const a of (walkActs || []) as { day: string; duration_min: number | null; distance_m: number | null; steps: number | null; calories: number | null; avg_pace_sec_km: number | null }[]) {
+      const bits = [
+        a.duration_min ? `${a.duration_min} דק'` : null,
+        a.distance_m ? `${(a.distance_m / 1000).toFixed(2)} ק"מ` : null,
+        a.avg_pace_sec_km ? `קצב ${paceLabel(a.avg_pace_sec_km)} לק"מ` : null,
+        a.steps ? `${a.steps.toLocaleString('he-IL')} צעדים` : null,
+        a.calories ? `~${a.calories} קלוריות` : null,
+      ].filter(Boolean) as string[];
+      if (bits.length) byDay.set(a.day, [...(byDay.get(a.day) ?? []), ...bits]);
+    }
+    setWalkNumbers(byDay);
 
     // Exercise library for plan builder
     const { data: exLib } = await (supabase as any)
@@ -543,6 +570,7 @@ export default function AdminUsers() {
     setStepsData([]);
     setWorkoutSessions([]);
     setWalkHistory([]);
+    setWalkNumbers(new Map());
     setSessionLogsMap({});
     setExpandedSessionId(null);
     setAdminWalks([]);
@@ -619,6 +647,17 @@ export default function AdminUsers() {
       .eq('user_id', userId)
       .order('walk_number');
     setAdminWalks((data || []) as AdminWalkEntry[]);
+  };
+
+  /**
+   * Whether the walk's stage has opened (walk 1: day 1, walk 2: week 4). After that
+   * the system adds it back by itself (public.ensure_walks, every night), so it can
+   * only be disabled, not deleted.
+   */
+  const walkStageOpen = (walk: AdminWalkEntry) => {
+    if (!editingUser?.start_date) return false;
+    const programDay = differenceInDays(new Date(), new Date(editingUser.start_date)) + 1;
+    return programDay >= (walk.week_start - 1) * 7 + 1;
   };
 
   /** After the workout bot's plan was approved: show the new days. */
@@ -745,6 +784,13 @@ export default function AdminUsers() {
     const { error } = await (supabase as any).from('workout_plan_days').update({ unlocks_with: unlocksWith }).eq('id', dayId);
     if (error) return toast({ title: 'לא נשמר, נסו שוב', variant: 'destructive' });
     setPlanDays(prev => prev.map(d => (d.id === dayId ? { ...d, unlocks_with: unlocksWith } : d)));
+  };
+
+  /** On/off for one workout day. Off: gone from the trainee's app, calendar and reminders; its weekday is kept for when it's back on (a DB trigger). */
+  const handleDayActive = async (dayId: string, active: boolean) => {
+    const { error } = await (supabase as any).from('workout_plan_days').update({ is_active: active }).eq('id', dayId);
+    if (error) return toast({ title: 'לא נשמר, נסו שוב', description: error.message, variant: 'destructive' });
+    setPlanDays(prev => prev.map(d => (d.id === dayId ? { ...d, is_active: active } : d)));
   };
 
   const handleAddDay = async () => {
@@ -1432,6 +1478,9 @@ export default function AdminUsers() {
               {/* The workout bot: a plan it built (waiting for us), or build one */}
               <TraineePlanBot userId={editingUser.id} hasDays={planDays.length > 0} onApplied={reloadWorkoutPlan} />
 
+              {/* The trainee's week: on which days they put each workout and walk */}
+              <TraineeWeekSchedule userId={editingUser.id} planDays={planDays} />
+
               {/* Toggle */}
               <div className="flex items-center justify-between p-3 bg-muted/50 rounded-xl">
                 <div>
@@ -1460,7 +1509,7 @@ export default function AdminUsers() {
                   )}
                   {/* Days list */}
                   {planDays.map(day => (
-                    <div key={day.id} className="border border-border rounded-xl overflow-hidden">
+                    <div key={day.id} className={cn('border border-border rounded-xl overflow-hidden', day.is_active === false && 'opacity-60')}>
                       {/* Day header */}
                       <div
                         className="flex items-center justify-between px-4 py-3 bg-card cursor-pointer"
@@ -1492,6 +1541,15 @@ export default function AdminUsers() {
                           </Badge>
                         </div>
                         <div className="flex items-center gap-1">
+                          {/* On/off, like the walks */}
+                          <span className="text-xs text-muted-foreground">{day.is_active === false ? 'מושבת' : 'פעיל'}</span>
+                          <span onClick={e => e.stopPropagation()} className="ml-1 inline-flex">
+                            <Switch
+                              checked={day.is_active !== false}
+                              onCheckedChange={val => handleDayActive(day.id, val)}
+                              aria-label={`${day.name}: פעיל`}
+                            />
+                          </span>
                           <button
                             onClick={e => { e.stopPropagation(); handleCloneDay(day.id); }}
                             className="p-1 text-muted-foreground hover:text-primary transition-colors"
@@ -1741,6 +1799,18 @@ export default function AdminUsers() {
                             </span>
                           </p>
                           <div className="flex items-center gap-2">
+                            {/* Delete: only before its stage opens (after that the system adds it back every night; disable it instead) */}
+                            {!walkStageOpen(walk) && (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingWalk(walk)}
+                                title="מחק הליכה"
+                                aria-label="מחק הליכה"
+                                className="p-1 text-muted-foreground hover:text-destructive transition-colors"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             <span className="text-xs text-muted-foreground">{walk.is_active ? 'פעיל' : 'מושבת'}</span>
                             <Switch
                               checked={walk.is_active}
@@ -1842,11 +1912,18 @@ export default function AdminUsers() {
                           <div className="w-7 h-7 rounded-lg bg-success/20 flex items-center justify-center flex-shrink-0">
                             <Footprints className="h-3.5 w-3.5 text-success" />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-sm font-medium">הליכה</p>
                             <p className="text-xs text-muted-foreground">
                               {format(new Date(w.completed_at), 'EEEE, d בMMMM yyyy', { locale: he })}
                             </p>
+                            {walkNumbers.get(w.completed_at.slice(0, 10)) && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {walkNumbers.get(w.completed_at.slice(0, 10))!.map((b, i) => (
+                                  <span key={i} className="whitespace-nowrap rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium">{b}</span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                           <Badge className="mr-auto bg-success/15 text-green-600 border-0 text-xs">הושלם ✓</Badge>
                         </div>
@@ -1913,6 +1990,16 @@ export default function AdminUsers() {
                                 <p className="text-xs text-muted-foreground text-center py-2">אין פרטי תרגילים</p>
                               ) : (
                                 <div className="space-y-3">
+                                  {(() => {
+                                    const all = Object.values(byExercise).flat();
+                                    const kg = all.reduce((t, l) => t + (l.reps ?? 0) * (Number(l.weight_kg) || 0), 0);
+                                    return (
+                                      <p className="text-xs text-muted-foreground">
+                                        {Object.keys(byExercise).length} תרגילים · {all.length} סטים
+                                        {kg > 0 ? ` · סך הכול הורם ${Math.round(kg).toLocaleString('he-IL')} ק"ג` : ''}
+                                      </p>
+                                    );
+                                  })()}
                                   {Object.entries(byExercise).map(([exerciseId, sets]) => {
                                     const exerciseName = sets[0]?.exercises?.name ?? 'תרגיל';
                                     return (
@@ -2061,6 +2148,40 @@ export default function AdminUsers() {
             >
               <Trash2 className="h-4 w-4 ml-1" />
               מחק יום
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete a walk that was added before its stage */}
+      <AlertDialog open={!!deletingWalk} onOpenChange={(o) => { if (!o) setDeletingWalk(null); }}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>מחיקת הליכה</AlertDialogTitle>
+            <AlertDialogDescription>
+              למחוק את ההליכה ה{deletingWalk?.walk_number === 1 ? 'ראשונה' : 'שנייה'}?<br />
+              היא יורדת מהלו"ז של המתאמן, ותחזור לבד כשהשלב שלה ייפתח (שבוע {deletingWalk?.week_start}).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-row-reverse gap-2">
+            <AlertDialogCancel>ביטול</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={async () => {
+                const walk = deletingWalk;
+                setDeletingWalk(null);
+                if (!walk || !editingUser) return;
+                const { error } = await (supabase as any).from('user_walking_schedule').delete().eq('id', walk.id);
+                if (error) {
+                  toast({ title: 'המחיקה נכשלה', description: error.message, variant: 'destructive' });
+                  return;
+                }
+                loadAdminWalks(editingUser.id);
+                toast({ title: 'ההליכה נמחקה' });
+              }}
+            >
+              <Trash2 className="h-4 w-4 ml-1" />
+              מחק הליכה
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

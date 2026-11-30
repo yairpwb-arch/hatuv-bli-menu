@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
-import { Crosshair, MapPin, Pause, Play, Share2, Square, X } from 'lucide-react';
+import { ChevronDown, Crosshair, MapPin, Pause, Play, Share2, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { BottomSheet, PrimaryButton, SheetActions } from '@/components/ds';
 import { WalkMap } from '@/components/walk/WalkMap';
 import { useAuth } from '@/hooks/useAuth';
+import { useActiveWalk } from '@/contexts/ActiveWalkContext';
 import { useActivities } from '@/hooks/useActivities';
 import { supabase } from '@/integrations/supabase/client';
 import { INTENSITY } from '@/lib/activityKinds';
@@ -40,9 +41,32 @@ const write = (k: string, v: string) => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
 
-/** A GPS walk: start any time, live map and numbers, splits, summary, share. */
+/**
+ * A GPS walk: start any time, live map and numbers, splits, summary, share.
+ * Mounted at the app's root, so the trainee can leave the screen (it's hidden)
+ * and come back from the mini bar while it keeps tracking.
+ */
 export default function AppWalk() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const walk = useActiveWalk();
+  // Off the walk's own page: back to where they came from.
+  const leavePage = () => {
+    if (pathname !== '/app/walk') return;
+    if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
+    else navigate('/app', { replace: true });
+  };
+  /** Closed for good (not started, saved or deleted). */
+  const close = () => {
+    walk.end();
+    leavePage();
+  };
+  /** Hidden; the walk keeps going, the mini bar brings it back. */
+  const minimize = () => {
+    selectionHaptic();
+    walk.minimize();
+    leavePage();
+  };
   const { user, profile } = useAuth();
   const acts = useActivities(user?.id);
   const [phase, setPhase] = useState<Phase>(read(INTRO_KEY) ? 'ready' : 'intro');
@@ -187,7 +211,8 @@ export default function AppWalk() {
     const sec = (recent[recent.length - 1].t - recent[0].t) / 1000;
     return d > 10 ? sec / (d / 1000) : null;
   }, [points]);
-  const calories = estimateCalories(profile?.current_weight ?? null, movingSec);
+  const calories = estimateCalories(profile?.current_weight ?? null, distance, avgPace);
+  walk.live.current = { active: phase === 'active', movingSec, distance };
   const quality = !fix ? 'searching' : fix.accuracy <= MAX_ACCURACY_M ? 'good' : 'weak';
 
   // ── Finish ──
@@ -228,7 +253,8 @@ export default function AppWalk() {
     if (!id) return toast.error('לא נשמר, נסו שוב');
     successHaptic();
     toast('ההליכה נשמרה');
-    navigate('/app/workouts', { replace: true });
+    walk.end();
+    navigate('/app/workouts', { replace: pathname === '/app/walk' });
   };
 
   const share = async () => {
@@ -254,7 +280,7 @@ export default function AppWalk() {
   const tooShort = phase !== 'summary' && Date.now() - startedAt.current < 60_000;
   const discard = () => {
     if (!confirmDiscard) return setConfirmDiscard(true);
-    navigate(-1);
+    close();
   };
 
   // ── Screens ──
@@ -275,7 +301,7 @@ export default function AppWalk() {
         >
           המשך
         </PrimaryButton>
-        <button type="button" onClick={() => navigate(-1)} className="min-h-[44px] text-label font-semibold text-muted-foreground">
+        <button type="button" onClick={close} className="min-h-[44px] text-label font-semibold text-muted-foreground">
           לא עכשיו
         </button>
       </div>
@@ -375,8 +401,17 @@ export default function AppWalk() {
           onUserPan={() => setFollow(false)}
           className="h-full w-full"
         />
-        {phase !== 'active' && (
-          <button type="button" onClick={() => navigate(-1)} aria-label="סגירה" className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-background/80">
+        {phase === 'active' ? (
+          <button
+            type="button"
+            onClick={minimize}
+            className="absolute right-3 top-3 inline-flex h-11 items-center gap-1.5 rounded-pill bg-background/90 pl-4 pr-3 text-label font-semibold"
+          >
+            <ChevronDown className="h-5 w-5" strokeWidth={2} />
+            לאפליקציה
+          </button>
+        ) : (
+          <button type="button" onClick={close} aria-label="סגירה" className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-background/80">
             <X className="h-5 w-5" strokeWidth={2} />
           </button>
         )}
@@ -492,7 +527,7 @@ export default function AppWalk() {
       >
         <SheetActions>
           <Button onClick={() => setConfirmEnd(false)}>המשך</Button>
-          <Button variant="outline" onClick={() => (tooShort ? navigate(-1) : finish())}>
+          <Button variant="outline" onClick={() => (tooShort ? close() : finish())}>
             {tooShort ? 'צא בלי לשמור' : 'סיים ושמור'}
           </Button>
         </SheetActions>

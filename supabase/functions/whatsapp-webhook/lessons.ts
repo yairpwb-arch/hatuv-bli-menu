@@ -33,7 +33,7 @@ export async function lessonsSection(db: SupabaseClient): Promise<string> {
   const { data } = await db.from('bot_lessons').select('lesson').eq('active', true).order('created_at', { ascending: false }).limit(MAX_LESSONS);
   const list = ((data ?? []) as Row[]).map((l) => l.lesson as string).reverse();
   if (!list.length) return '';
-  return `# לקחים מהמאמנים (גוברים על הכללים ועל תדריך הסגנון אם יש סתירה)\nהמאמנים תיקנו אותך בעבר. ככה הם רוצים שתענה:\n${list.map((l) => `- ${l}`).join('\n')}`;
+  return `# לקחים מהמאמנים (גוברים על כל השאר אם יש סתירה)\nהמאמנים תיקנו אותך בעבר. ככה הם רוצים שתענה:\n${list.map((l) => `- ${l}`).join('\n')}`;
 }
 
 const chatLines = (rows: Row[], me: string) =>

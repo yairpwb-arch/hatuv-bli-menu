@@ -5,6 +5,7 @@ import { CalendarClock, Dumbbell, Footprints, Repeat, UserRound } from 'lucide-r
 import { supabase } from '@/integrations/supabase/client';
 import { ActivityKind, kindInfo } from '@/lib/activityKinds';
 import { cn } from '@/lib/utils';
+import { paceLabel } from '@/lib/walkTrack';
 
 // activities / calendar_events / my_workouts aren't in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,6 +38,9 @@ interface Logged {
   note: string | null;
   source: string | null;
   session_id: string | null;
+  steps: number | null;
+  calories: number | null;
+  avg_pace_sec_km: number | null;
 }
 
 /**
@@ -58,7 +62,7 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
       const now = new Date().toISOString();
       const [ev, acts, mine] = await Promise.all([
         db.from('calendar_events').select('*').eq('user_id', userId).in('type', ['walk', 'workout']).is('parent_id', null).order('starts_at', { ascending: true }),
-        db.from('activities').select('id, kind, custom_name, started_at, duration_min, distance_m, intensity, note, source, session_id')
+        db.from('activities').select('id, kind, custom_name, started_at, duration_min, distance_m, intensity, note, source, session_id, steps, calories, avg_pace_sec_km')
           .eq('user_id', userId).eq('status', 'done').order('started_at', { ascending: false }).limit(40),
         db.from('my_workouts').select('id, name, my_workout_exercises(id)').eq('user_id', userId),
       ]);
@@ -136,6 +140,9 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
             const bits = [
               a.duration_min ? `${a.duration_min} דק'` : null,
               a.distance_m ? `${(a.distance_m / 1000).toFixed(2)} ק"מ` : null,
+              a.avg_pace_sec_km ? `קצב ${paceLabel(a.avg_pace_sec_km)} לק"מ` : null,
+              a.steps ? `${a.steps.toLocaleString('he-IL')} צעדים` : null,
+              a.calories ? `~${a.calories} קלוריות` : null,
               a.intensity ? INTENSITY[a.intensity] ?? a.intensity : null,
               a.source ? SOURCE[a.source] ?? a.source : null,
             ].filter(Boolean);
@@ -149,10 +156,15 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
                     {a.custom_name ?? info.label}
                     {a.note && <span className="font-normal text-muted-foreground"> · {a.note}</span>}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    {format(new Date(a.started_at), 'EEEE d/M · HH:mm', { locale: he })}
-                    {bits.length ? ` · ${bits.join(' · ')}` : ''}
-                  </p>
+                  <p className="text-xs text-muted-foreground">{format(new Date(a.started_at), 'EEEE d/M · HH:mm', { locale: he })}</p>
+                  {/* Each number whole on its own chip, so a narrow phone screen never splits one. */}
+                  {bits.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {bits.map((b) => (
+                        <span key={b} className="whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-xs">{b}</span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             );

@@ -4,18 +4,11 @@ import { decodePath } from '@/lib/walkTrack';
 import { RouteThumb } from '@/components/walk/RouteThumb';
 import { format } from 'date-fns';
 import { he } from 'date-fns/locale';
-import { Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { BottomSheet, Card, SheetActions } from '@/components/ds';
+import { Card } from '@/components/ds';
 import type { ActivityRow } from '@/hooks/useActivities';
-import { INTENSITY, kindInfo } from '@/lib/activityKinds';
+import { kindInfo } from '@/lib/activityKinds';
 import type { WatchWorkout } from '@/lib/watchWorkouts';
-
-const titleOf = (a: ActivityRow) => (a.kind === 'other' && a.custom_name ? a.custom_name : kindInfo(a.kind).label);
-const distanceOf = (a: ActivityRow) =>
-  a.distance_m == null ? null : kindInfo(a.kind).distance === 'm' ? `${a.distance_m} מ'` : `${(a.distance_m / 1000).toFixed(1)} ק"מ`;
-const SOURCE: Record<ActivityRow['source'], string> = { manual: 'נרשם ידנית', gps: 'מעקב GPS', player: 'נגן האימון', watch: 'מהשעון' };
+import { ActivityDetailSheet, activityDistance as distanceOf, activityTitle as titleOf } from './ActivityDetailSheet';
 
 /** Watch workouts that an activity already covers (same kind of thing, about the same time) aren't shown twice. */
 export function withoutDuplicates(watch: WatchWorkout[], activities: ActivityRow[]): WatchWorkout[] {
@@ -30,7 +23,7 @@ export function withoutDuplicates(watch: WatchWorkout[], activities: ActivityRow
 
 /**
  * Activities in the history list, each with its own icon. Tapping one shows
- * what was logged, with "ערוך" and "מחק" (deleting asks first).
+ * everything that was saved (route, numbers, splits), with "עריכה" and "מחיקה".
  */
 export function ActivitiesHistory({ activities, onEdit, onDelete }: {
   activities: ActivityRow[];
@@ -38,7 +31,6 @@ export function ActivitiesHistory({ activities, onEdit, onDelete }: {
   onDelete: (a: ActivityRow) => Promise<boolean>;
 }) {
   const [open, setOpen] = useState<ActivityRow | null>(null);
-  const [confirm, setConfirm] = useState(false);
   // Workouts from the plan / the player are listed with the sessions already.
   const list = activities.filter((a) => a.status === 'done' && !a.session_id);
   // GPS walks show a small drawing of their route (the trainee's own tracks only).
@@ -56,16 +48,6 @@ export function ActivitiesHistory({ activities, onEdit, onDelete }: {
       );
   }, [gpsIds]);
   if (list.length === 0) return null;
-
-  const rows = (a: ActivityRow): [string, string][] =>
-    [
-      ['מתי', format(new Date(a.started_at), 'EEEE d/M · HH:mm', { locale: he })],
-      a.duration_min ? ['משך', `${a.duration_min} דק'`] : null,
-      distanceOf(a) ? ['מרחק', distanceOf(a)!] : null,
-      a.intensity ? ['עצימות', INTENSITY.find((i) => i.value === a.intensity)!.label] : null,
-      a.note ? ['הערה', a.note] : null,
-      ['נרשם', SOURCE[a.source]],
-    ].filter(Boolean) as [string, string][];
 
   return (
     <>
@@ -99,51 +81,7 @@ export function ActivitiesHistory({ activities, onEdit, onDelete }: {
         </ul>
       </Card>
 
-      <BottomSheet open={!!open && !confirm} onOpenChange={(o) => !o && setOpen(null)} title={open ? titleOf(open) : ''}>
-        {open && (
-          <dl className="mb-5 divide-y divide-border rounded-inner bg-card-inner">
-            {rows(open).map(([k, v]) => (
-              <div key={k} className="flex min-h-[44px] items-center justify-between gap-3 px-4 py-2">
-                <dt className="shrink-0 text-body text-muted-foreground">{k}</dt>
-                <dd className="text-left text-body font-semibold" dir="auto">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        <SheetActions>
-          <Button
-            onClick={() => {
-              const a = open!;
-              setOpen(null);
-              onEdit(a);
-            }}
-          >
-            ערוך
-          </Button>
-          <Button variant="outline" className="text-destructive" onClick={() => setConfirm(true)}>
-            <Trash2 className="h-4 w-4" strokeWidth={2} />
-            מחק
-          </Button>
-        </SheetActions>
-      </BottomSheet>
-
-      <BottomSheet open={confirm} onOpenChange={(o) => !o && setConfirm(false)} title="למחוק את הפעילות?">
-        <p className="mb-4 text-body text-muted-foreground">היא תוסר מההיסטוריה ומהסיכום השבועי.</p>
-        <SheetActions>
-          <Button variant="outline" onClick={() => setConfirm(false)}>השאר</Button>
-          <Button
-            variant="destructive"
-            onClick={async () => {
-              const a = open!;
-              setConfirm(false);
-              setOpen(null);
-              if (!(await onDelete(a))) toast.error('לא נמחק, נסו שוב');
-            }}
-          >
-            מחק
-          </Button>
-        </SheetActions>
-      </BottomSheet>
+      <ActivityDetailSheet activity={open} onClose={() => setOpen(null)} onEdit={onEdit} onDelete={onDelete} />
     </>
   );
 }

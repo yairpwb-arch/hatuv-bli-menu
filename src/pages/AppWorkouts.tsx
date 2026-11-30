@@ -20,6 +20,7 @@ import { HistoryTab } from '@/components/workouts/HistoryList';
 import { WeekView } from '@/components/workouts/WeekView';
 import { ActivitySheet } from '@/components/activities/ActivitySheet';
 import { ActivitiesHistory, withoutDuplicates } from '@/components/activities/ActivitiesHistory';
+import { ActivityDetailSheet } from '@/components/activities/ActivityDetailSheet';
 import { useRunBuiltWorkout } from '@/hooks/useRunBuiltWorkout';
 import { ActivityRow, useActivities } from '@/hooks/useActivities';
 import type { ActivityKind } from '@/lib/activityKinds';
@@ -54,6 +55,7 @@ export default function AppWorkouts() {
   const navigate = useNavigate();
   const runBuiltWorkout = useRunBuiltWorkout(() => setSummaryKey((k) => k + 1));
   // The activity sheet: new (optionally for a day / a kind) or editing one.
+  const [detail, setDetail] = useState<ActivityRow | null>(null);
   const [sheet, setSheet] = useState<{ open: boolean; date?: Date; kind?: ActivityKind; existing?: ActivityRow | null; build?: boolean }>({ open: false });
   /** A planned workout from "האימונים שלי": straight into the workout player. */
   const runMyWorkout = async (id: string, title: string) => {
@@ -169,7 +171,7 @@ export default function AppWorkouts() {
             onAddActivity={(day) => setSheet({ open: true, date: new Date(`${day}T12:00:00`) })}
             onStartWalk={() => navigate('/app/walk')}
             activities={acts.activities}
-            onOpenActivity={(a) => setSheet({ open: true, existing: a })}
+            onOpenActivity={(a) => setDetail(a)}
             canRemoveWalks={currentDay >= 43}
             onRunMyWorkout={runMyWorkout}
             onBuildWorkout={(day) => setSheet({ open: true, date: new Date(`${day}T12:00:00`), build: true })}
@@ -224,6 +226,18 @@ export default function AppWorkouts() {
       >
         <Plus className="h-6 w-6" strokeWidth={2.5} />
       </button>
+
+      {/* A saved activity from the week: everything it saved first, then edit / delete. */}
+      <ActivityDetailSheet
+        activity={detail}
+        onClose={() => setDetail(null)}
+        onEdit={(a) => setSheet({ open: true, existing: a })}
+        onDelete={async (a) => {
+          const ok = await acts.remove(a);
+          setSummaryKey((k) => k + 1);
+          return ok;
+        }}
+      />
 
       <ActivitySheet
         open={sheet.open}

@@ -9,20 +9,16 @@ function formatTime(seconds: number): string {
 }
 
 export function WorkoutMiniBar() {
-  const { params, isVisible, maximize, sessionKey } = useActiveWorkout();
-  const [elapsed, setElapsed] = useState(0);
+  const { params, isVisible, maximize, elapsed: clock } = useActiveWorkout();
+  const [, tick] = useState(0);
 
-  // Reset elapsed when a new session starts
-  useEffect(() => {
-    setElapsed(0);
-  }, [sessionKey]);
-
-  // Tick only when session is minimized (visible = false but params exist)
+  // While minimized: redraw each second with the session's own clock (it keeps running).
   useEffect(() => {
     if (!params || isVisible) return;
-    const id = setInterval(() => setElapsed((e) => e + 1), 1000);
+    const id = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(id);
   }, [params, isVisible]);
+  const elapsed = clock.current;
 
   if (!params || isVisible) return null;
 

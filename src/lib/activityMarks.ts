@@ -61,6 +61,26 @@ export async function countSessionSets(sessionId: string): Promise<number> {
   return count ?? 0;
 }
 
+export interface SessionExercise {
+  name: string;
+  sets: { reps: number; kg: number }[];
+}
+
+/** What a workout logged, exercise by exercise (in the order they were done). */
+export async function sessionExercises(sessionId: string): Promise<SessionExercise[]> {
+  const { data } = await db
+    .from('workout_exercise_logs')
+    .select('exercise_id, set_number, reps, weight_kg, exercises(name)')
+    .eq('session_id', sessionId)
+    .order('set_number', { ascending: true });
+  const byId = new Map<string, SessionExercise>();
+  for (const l of (data ?? []) as { exercise_id: string; reps: number | null; weight_kg: number | null; exercises: { name: string } | null }[]) {
+    if (!byId.has(l.exercise_id)) byId.set(l.exercise_id, { name: l.exercises?.name ?? 'תרגיל', sets: [] });
+    byId.get(l.exercise_id)!.sets.push({ reps: l.reps ?? 0, kg: Number(l.weight_kg) || 0 });
+  }
+  return [...byId.values()];
+}
+
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
 /** When an activity done on `day` happened: now if it's today, else midday. */

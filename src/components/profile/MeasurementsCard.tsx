@@ -124,15 +124,14 @@ const weeksBetween = (a: string, b: string) => Math.round(differenceInCalendarDa
 
 /** How long they've been measuring, and when the next one is due (every two months). */
 function MeasureSummary({ rows, onMeasure }: { rows: MeasurementRow[]; onMeasure: () => void }) {
-  const first = rows[0];
   const last = rows[rows.length - 1];
   const today = format(new Date(), 'yyyy-MM-dd');
-  const span = weeksBetween(first.measured_at, today);
+  const ago = Math.floor(differenceInCalendarDays(new Date(`${today}T12:00:00`), new Date(`${last.measured_at}T12:00:00`)) / 7);
   const due = isMeasureDue(last.measured_at);
   return (
     <div className={cn('flex items-center justify-between gap-3 rounded-inner px-3 py-2.5', due ? 'bg-primary-tint' : 'bg-card-inner')}>
       <p className="text-label">
-        {rows.length === 1 ? 'מדידה ראשונה' : `${rows.length} מדידות`} · {span < 1 ? 'התחלת השבוע' : `מודדים כבר ${span} שבועות`}
+        {`מדידה אחרונה: ${ago < 1 ? 'השבוע' : ago === 1 ? 'לפני שבוע' : ago === 2 ? 'לפני שבועיים' : `לפני ${ago} שבועות`}`}
         <br />
         <span className={cn(due ? 'font-semibold text-primary-soft' : 'text-muted-foreground')}>
           {due ? 'הגיע הזמן למדוד שוב' : `המדידה הבאה: ${dm(nextMeasureDay(last.measured_at))}`}

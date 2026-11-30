@@ -165,6 +165,9 @@ import { useAppReminders } from "@/hooks/useAppReminders";
 import { UndoToaster } from "@/components/UndoToaster";
 import { ProgressReminder } from "@/components/ProgressReminder";
 import { WorkoutMiniBar } from "./components/WorkoutMiniBar";
+import { WalkMiniBar } from "./components/walk/WalkMiniBar";
+import WalkRoute from "./components/walk/WalkRoute";
+import { ActiveWalkProvider, useActiveWalk } from "@/contexts/ActiveWalkContext";
 import { LaunchSplash } from "./components/LaunchSplash";
 import { BrandedLoaderOverlay, FullScreenLoader } from "./components/BrandedLoader";
 import { useOnboarding } from "@/hooks/useOnboarding";
@@ -211,6 +214,7 @@ const queryClient = new QueryClient();
 function ProtectedRouteInner() {
   const { user, isLoading, isAdmin, profile } = useAuth();
   const { params, isVisible, minimize, end } = useActiveWorkout();
+  const walk = useActiveWalk();
   const { pathname } = useLocation();
   const { stage: onboardingStage } = useOnboarding(user?.id);
   useAppReminders(user?.id);
@@ -267,6 +271,15 @@ function ProtectedRouteInner() {
 
       {/* WorkoutMiniBar — shown when session is minimized */}
       <WorkoutMiniBar />
+      {/* The walk: same idea, its own bar (above the workout's when both are hidden). */}
+      <WalkMiniBar raised={!!params && !isVisible} />
+      {walk.open && (
+        <div className={walk.isVisible ? 'fixed inset-0 z-[55] overflow-y-auto bg-background' : 'hidden'}>
+          <Suspense fallback={<PageLoader />}>
+            <AppWalk />
+          </Suspense>
+        </div>
+      )}
 
       {/* WorkoutActiveSession — mounted at root so it persists across navigation.
           Wrapped in hidden div when minimized: React state is preserved but overlay is hidden. */}
@@ -292,7 +305,9 @@ function ProtectedRouteInner() {
 function ProtectedRoute() {
   return (
     <ActiveWorkoutProvider>
-      <ProtectedRouteInner />
+      <ActiveWalkProvider>
+        <ProtectedRouteInner />
+      </ActiveWalkProvider>
     </ActiveWorkoutProvider>
   );
 }
@@ -365,7 +380,7 @@ const App = () => (
               <Route path="referral" element={<AppReferral />} />
               <Route path="calendar" element={<AppCalendar />} />
               <Route path="calendar/day/:day" element={<AppCalendarDay />} />
-              <Route path="walk" element={<AppWalk />} />
+              <Route path="walk" element={<WalkRoute />} />
             </Route>
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<AdminDashboard />} />

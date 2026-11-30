@@ -28,7 +28,7 @@ import { setTodayTimes } from './schedule.ts';
 import { markLatestWatched } from './content.ts';
 import { learnFromGroup, privateLesson } from './lessons.ts';
 import { logUsage } from '../_shared/botkit.ts';
-import { TEST_GROUP_ID, alertHandoff, coachPhones, deliver, digits, readChat, sendTyping, sleep } from '../_shared/wa.ts';
+import { TEST_GROUP_ID, alertHandoff, coachPhones, deliver, digits, reactToLatest, readChat, sendTyping, sleep } from '../_shared/wa.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -238,7 +238,7 @@ async function handle(body: any) {
 
   await readChat(chatId);
   await sendTyping(chatId, 8000);
-  const { parts, handoff, review, planRequest, todayTimes, watched } = await composeReply(supabase, chatId, userId, msg.text);
+  const { parts, handoff, review, planRequest, todayTimes, watched, reaction } = await composeReply(supabase, chatId, userId, msg.text);
   // He wrote more (or a photo arrived) while this was written: that message's own run
   // answers everything together, so nothing he sent is left unanswered.
   if ((await after(['client'])).length) return;
@@ -247,6 +247,8 @@ async function handle(body: any) {
   // The test group always gets the answer; a real group in draft mode would get only our alert.
   const toGroup = isTest || !group?.draft_mode;
   if (handoff) await alertHandoff(supabase, chatId, userId, parts.join('\n'), toGroup);
+  // An emoji on his message first (test group only), then the messages, if any.
+  if (isTest && reaction) await reactToLatest(supabase, chatId, reaction);
   if (toGroup) await deliver(supabase, chatId, userId, parts, true);
   if (toGroup) await afterReply(supabase, chatId, userId, review);
   // Asked for more / other workouts: the workout bot builds them, a coach approves.

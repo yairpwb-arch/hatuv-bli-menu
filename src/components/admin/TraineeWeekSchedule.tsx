@@ -1,0 +1,231 @@
+import { useEffect, useMemo, useState } from 'react';
+import { addDays, format, startOfWeek } from 'date-fns';
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Footprints } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
+import { fetchPlacements, placementFor, type Placement } from '@/hooks/usePlacements';
+import { cn } from '@/lib/utils';
+
+// These tables aren't all in the generated types yet.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const db = supabase as any;
+
+const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const dayKey = (d: Date) => format(d, 'yyyy-MM-dd');
+
+type Kind = 'plan' | 'walk' | 'own';
+interface Item {
+  key: string;
+  kind: Kind;
+  title: string;
+  time: string | null;
+  done: boolean;
+  workout: boolean;
+}
+
+interface Data {
+  planned: { plan_day_id: string; weekday: number; workout_plan_days: { name: string } | null }[];
+  walks: { walk_number: number; day_of_week: number | null }[];
+  events: {
+    id: string; type: string; title: string; starts_at: string; repeat_rule: string | null;
+    repeat_days: number[] | null; repeat_until: string | null; excluded_days: string[] | null; done_at: string | null;
+  }[];
+  placements: Placement[];
+  done: Set<string>;
+}
+
+/**
+ * The trainee's week as they set it: on which days (and at what time) they put
+ * each plan workout and walk, plus what they added to the calendar themselves.
+ * Read-only, a week at a time. Orange = the plan, green = walks, blue = their own.
+ */
+export function TraineeWeekSchedule({ userId, planDays }: { userId: string; planDays: { id: string; name: string; is_active?: boolean }[] }) {
+  const [open, setOpen] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [data, setData] = useState<Data | null>(null);
+
+  const days = useMemo(() => {
+    const start = addDays(startOfWeek(new Date(), { weekStartsOn: 0 }), offset * 7);
+    return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  }, [offset]);
+  const from = dayKey(days[0]);
+  const to = dayKey(days[6]);
+
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      const startIso = new Date(`${from}T00:00:00`).toISOString();
+      const endIso = addDays(new Date(`${to}T00:00:00`), 1).toISOString();
+      const [sched, walks, events, placed, log, sessions] = await Promise.all([
+        db.from('workout_day_schedule').select('plan_day_id, weekday, workout_plan_days(name)').eq('user_id', userId),
+        db.from('user_walking_schedule').select('walk_number, day_of_week').eq('user_id', userId).eq('is_active', true),
+        db.from('calendar_events').select('*').eq('user_id', userId).in('type', ['walk', 'workout']).is('parent_id', null).lt('starts_at', endIso),
+        fetchPlacements(userId),
+        db.from('activity_log').select('activity_type, completed_at').eq('user_id', userId).gte('completed_at', from).lte('completed_at', to),
+        db.from('workout_session_logs').select('completed_at').eq('user_id', userId).gte('completed_at', startIso).lt('completed_at', endIso),
+      ]);
+      if (gone) return;
+      const done = new Set<string>(((log.data ?? []) as { activity_type: string; completed_at: string }[]).map((l) => `${l.activity_type}:${l.completed_at}`));
+      for (const s of (sessions.data ?? []) as { completed_at: string }[]) done.add(`workout:${dayKey(new Date(s.completed_at))}`);
+      setData({
+        planned: sched.data ?? [],
+        walks: walks.data ?? [],
+        events: events.data ?? [],
+        placements: placed.list,
+        done,
+      });
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [userId, from, to]);
+
+  const week = useMemo(() => {
+    if (!data) return null;
+    return days.map((d) => {
+      const key = dayKey(d);
+      const wd = d.getDay();
+      const timeOf = (itemKey: string) => placementFor(data.placements, itemKey, key, wd)?.start_time ?? null;
+      const items: Item[] = [];
+      for (const p of data.planned.filter((x) => x.weekday === wd)) {
+        items.push({
+          key: `plan:${p.plan_day_id}`, kind: 'plan', workout: true,
+          title: p.workout_plan_days?.name || 'אימון מהתוכנית',
+          time: timeOf(`workout:${p.plan_day_id}`), done: data.done.has(`workout:${key}`),
+        });
+      }
+      for (const w of data.walks.filter((x) => x.day_of_week === wd)) {
+        items.push({
+          key: `walk:${w.walk_number}`, kind: 'walk', workout: false,
+          title: `הליכה ${w.walk_number === 1 ? 'ראשונה' : 'שנייה'}`,
+          time: timeOf('walk'), done: data.done.has(`walk:${key}`),
+        });
+      }
+      for (const e of data.events) {
+        const first = new Date(e.starts_at);
+        const firstDay = dayKey(first);
+        const on = e.repeat_rule
+          ? key >= firstDay && (!e.repeat_until || key <= e.repeat_until) && !(e.excluded_days ?? []).includes(key) &&
+            (e.repeat_rule === 'daily' || (e.repeat_days ?? []).includes(wd))
+          : firstDay === key;
+        if (!on) continue;
+        items.push({
+          key: `own:${e.id}`, kind: 'own', workout: e.type === 'workout',
+          title: e.title, time: format(first, 'HH:mm'), done: !e.repeat_rule && !!e.done_at,
+        });
+      }
+      items.sort((a, b) => (a.time ?? '99').localeCompare(b.time ?? '99'));
+      return { date: d, key, items };
+    });
+  }, [data, days]);
+
+  const today = dayKey(new Date());
+  const placedIds = new Set((data?.planned ?? []).map((p) => p.plan_day_id));
+  const unplaced = [
+    ...planDays.filter((d) => d.is_active !== false && !placedIds.has(d.id)).map((d) => d.name),
+    // Active walks without a day yet.
+    ...(data?.walks ?? [])
+      .filter((w) => w.day_of_week === null)
+      .sort((a, b) => a.walk_number - b.walk_number)
+      .map((w) => `הליכה ${w.walk_number === 1 ? 'ראשונה' : 'שנייה'}`),
+  ];
+  const workoutsCount = week?.reduce((n, d) => n + d.items.filter((i) => i.workout).length, 0) ?? 0;
+  const walksCount = week?.reduce((n, d) => n + d.items.filter((i) => !i.workout).length, 0) ?? 0;
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-border">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2.5 px-3 py-3 text-right"
+        aria-expanded={open}
+      >
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+          <CalendarDays className="h-4 w-4 text-primary" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold">הלו״ז השבועי של המתאמן</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {data ? `באיזה ימים שם אימונים והליכות · השבוע: ${workoutsCount} אימונים, ${walksCount} הליכות` : 'טוען…'}
+          </p>
+        </div>
+        <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
+      </button>
+
+      {open && (
+        <div className="space-y-2 border-t border-border p-3">
+          {/* Week navigation (RTL: the right arrow goes back) */}
+          <div className="flex items-center justify-between">
+            <button type="button" onClick={() => setOffset((o) => o - 1)} className="rounded-lg p-1.5 hover:bg-muted" aria-label="שבוע קודם">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <button type="button" onClick={() => setOffset(0)} className="text-xs font-medium">
+              {format(days[0], 'd/M')}–{format(days[6], 'd/M')}
+              {offset === 0 ? ' · השבוע' : <span className="text-primary"> · חזרה להשבוע</span>}
+            </button>
+            <button type="button" onClick={() => setOffset((o) => o + 1)} className="rounded-lg p-1.5 hover:bg-muted" aria-label="שבוע הבא">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          </div>
+
+          {!week ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">טוען…</p>
+          ) : (
+            week.map((d) => (
+              <div
+                key={d.key}
+                className={cn('flex gap-3 rounded-xl px-2.5 py-2', d.key === today ? 'bg-primary/5 ring-1 ring-primary/30' : 'bg-muted/40')}
+              >
+                <div className="w-12 shrink-0 pt-0.5 text-center">
+                  <p className={cn('text-xs font-semibold', d.key === today && 'text-primary')}>{DAY_NAMES[d.date.getDay()]}</p>
+                  <p className="text-[11px] text-muted-foreground">{format(d.date, 'd/M')}</p>
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  {d.items.length === 0 ? (
+                    <p className="pt-1 text-xs text-muted-foreground">מנוחה</p>
+                  ) : (
+                    d.items.map((it) => {
+                      const Icon = it.workout ? Dumbbell : Footprints;
+                      return (
+                        <div
+                          key={it.key}
+                          className={cn(
+                            'flex items-center gap-2 rounded-lg border px-2 py-1.5',
+                            it.kind === 'plan' && 'border-primary/30 bg-primary/5',
+                            it.kind === 'walk' && 'border-success/30 bg-success/5',
+                            it.kind === 'own' && 'border-sky-500/30 bg-sky-500/5',
+                          )}
+                        >
+                          <Icon
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0',
+                              it.kind === 'plan' && 'text-primary',
+                              it.kind === 'walk' && 'text-success',
+                              it.kind === 'own' && 'text-sky-600',
+                            )}
+                          />
+                          <p className="min-w-0 flex-1 truncate text-xs font-medium">
+                            {it.title}
+                            {it.kind === 'own' && <span className="font-normal text-muted-foreground"> · הוסיף בעצמו</span>}
+                          </p>
+                          {it.time && <span className="shrink-0 text-[11px] text-muted-foreground" dir="ltr">{it.time}</span>}
+                          {it.done && <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-label="בוצע" />}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+
+          {data && unplaced.length > 0 && (
+            <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+              עוד לא שובצו ליום: {unplaced.join(', ')}
+            </p>
+          )}
+          <p className="text-[11px] text-muted-foreground">שעה מופיעה רק כשהמתאמן קבע אותה בעצמו. ✓ = בוצע.</p>
+        </div>
+      )}
+    </div>
+  );
+}

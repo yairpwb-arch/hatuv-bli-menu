@@ -19,6 +19,8 @@ export interface WorkoutPlanDay {
   notes: string | null;
   /** Built ahead, waiting for this video to be watched; none = open from the start. */
   unlocks_with?: string | null;
+  /** Switched off by a coach: out of the trainee's sight. */
+  is_active?: boolean;
 }
 
 export interface Exercise {
@@ -108,8 +110,10 @@ export function useWorkoutPlan() {
     enabled: !!plan?.id,
   });
 
-  // A day built ahead stays out of sight until its video is watched.
-  const planDays = (planDaysQuery.data ?? []).filter((d) => !d.unlocks_with || unlocks.unlocked.has(d.unlocks_with));
+  // A day built ahead stays out of sight until its video is watched; one a coach switched off, until it's back on.
+  const planDays = (planDaysQuery.data ?? []).filter(
+    (d) => d.is_active !== false && (!d.unlocks_with || unlocks.unlocked.has(d.unlocks_with)),
+  );
 
   const totalDaysInPlan = planDays.length;
   const todayPlanDay: WorkoutPlanDay | null =

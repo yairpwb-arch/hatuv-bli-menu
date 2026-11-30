@@ -19,7 +19,7 @@ import { selectionHaptic, successHaptic } from '@/lib/native';
 import { toast } from 'sonner';
 import { showUndo } from '@/lib/undoToast';
 import {
-  canUndo, countSessionSets, deleteManualWalks, logManualWalk, logManualWorkout, manualSessionIds, markedAt, readManualWalk,
+  canUndo, countSessionSets, deleteManualWalks, sessionExercises, logManualWalk, logManualWorkout, manualSessionIds, markedAt, readManualWalk,
 } from '@/lib/activityMarks';
 import { ManualDone, ManualDoneSheet } from './ManualDoneSheet';
 import { DoneDetails, DoneSheet } from './DoneSheet';
@@ -129,6 +129,9 @@ export function WeekView({
   };
 
   const openWalkDone = async (day: string) => {
+    // A walk saved in the app (with the map, or logged by hand): its own full details.
+    const saved = (activities ?? []).find((a) => a.status === 'done' && a.day === day && (a.kind === 'walk' || a.kind === 'hike'));
+    if (saved && onOpenActivity) return onOpenActivity(saved);
     const watch = watchWorkouts.find((w) => w.kind === 'walk' && localDay(w.started_at) === day);
     const typed = await readManualWalk(userId, day);
     setDone({
@@ -157,6 +160,7 @@ export function WeekView({
         markedAt: session?.completed_at ?? (await markedAt(userId, 'workout', day)),
         durationMin: session?.duration_minutes ?? watch?.duration_min ?? null,
         sets: session ? await countSessionSets(session.id) : 0,
+        exercises: session ? await sessionExercises(session.id) : [],
         difficulty: session?.difficulty ?? null,
         manual: session ? (await manualSessionIds(userId, [session.id])).has(session.id) : false,
         canUndo: canUndo(day),

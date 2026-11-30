@@ -394,7 +394,7 @@ async function openActivities(userId: string) {
   const unlocked = new Set(((content.data ?? []) as any[]).filter((c) => watched.has(c.id)).map((c) => c.unlocks as string));
   const planId = (assignment.data as any)?.plan_id;
   const { data: dayRows } = planId
-    ? await supabase.from('workout_plan_days').select('id, name, unlocks_with').eq('plan_id', planId)
+    ? await supabase.from('workout_plan_days').select('id, name, unlocks_with, is_active').eq('plan_id', planId).neq('is_active', false)
     : { data: [] };
   const days = ((dayRows ?? []) as any[]).filter((d) => !d.unlocks_with || unlocked.has(d.unlocks_with)) as { id: string; name: string }[];
   const weekdayOf = new Map(((schedule.data ?? []) as any[]).map((r) => [r.plan_day_id as string, r.weekday as number]));

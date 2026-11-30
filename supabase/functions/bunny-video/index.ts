@@ -45,9 +45,19 @@ Deno.serve(async (req) => {
     if (typeof videoId !== 'string' || !/^[0-9a-f-]{36}$/i.test(videoId)) return json({ error: 'Bad videoId' }, 400);
     const expires = Math.floor(Date.now() / 1000) + LINK_SECONDS;
     const base = `https://iframe.mediadelivery.net/embed/${LIBRARY}/${videoId}`;
-    if (!TOKEN_KEY) return json({ url: base, expires, signed: false });
+    // The video's length, so the app can mark it watched by time open (the player's
+    // own events don't reach the app: it plays with no referrer, see BunnyEmbed).
+    let seconds: number | null = null;
+    if (API_KEY) {
+      const res = await fetch(`https://video.bunnycdn.com/library/${LIBRARY}/videos/${videoId}`, {
+        headers: { AccessKey: API_KEY, accept: 'application/json' },
+      }).catch(() => null);
+      const v = res?.ok ? await res.json().catch(() => null) : null;
+      if (v?.length) seconds = Math.round(v.length);
+    }
+    if (!TOKEN_KEY) return json({ url: base, expires, signed: false, seconds });
     const token = await sha256Hex(TOKEN_KEY + videoId + expires);
-    return json({ url: `${base}?token=${token}&expires=${expires}`, expires, signed: true });
+    return json({ url: `${base}?token=${token}&expires=${expires}`, expires, signed: true, seconds });
   }
 
   if (action === 'list') {

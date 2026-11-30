@@ -21,6 +21,9 @@ export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, c
   const [error, setError] = useState(false);
   const ended = useRef(false);
   const lastSaved = useRef(0);
+  // The video's length (from bunny-video) and whether the player's own time events arrive.
+  const length = useRef<number | null>(null);
+  const heard = useRef(false);
   // The latest callback, so a new function each render doesn't re-wire the listener.
   const endedCb = useRef(onEnded);
   endedCb.current = onEnded;
@@ -28,12 +31,15 @@ export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, c
   useEffect(() => {
     let cancelled = false;
     ended.current = false;
+    heard.current = false;
+    length.current = null;
     setSrc(null);
     setError(false);
     (async () => {
       const link = await signedPlayerUrl(videoId);
       if (cancelled) return;
       if (!link) return setError(true);
+      length.current = link.seconds ?? null;
       const from = savedPosition(userId, videoId);
       const sep = link.url.includes('?') ? '&' : '?';
       // Resume a few seconds back, so the trainee catches the thread again.
@@ -44,18 +50,37 @@ export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, c
     };
   }, [videoId, userId, autoplay]);
 
+  const finish = () => {
+    if (ended.current) return;
+    ended.current = true;
+    savePosition(userId, videoId, 0); // watched: next time from the start
+    endedCb.current?.();
+  };
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+
+  // The player answers our Player.js messages only when it knows the app's origin
+  // from the referrer, and the app loads it with none (Android needs that, iOS
+  // sends none anyway). So when no time events come, the video counts as watched
+  // once the window was open, with the app in front, for the video's whole length.
+  useEffect(() => {
+    if (!src) return;
+    let open = 0;
+    const tick = window.setInterval(() => {
+      if (heard.current || ended.current || document.visibilityState !== 'visible') return;
+      open += 1;
+      if (length.current && open >= length.current) finishRef.current();
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [src]);
+
   useEffect(() => {
     const send = (method: string, value?: string) =>
       frame.current?.contentWindow?.postMessage(
         JSON.stringify({ context: 'player.js', version: '0.0.11', method, value, listener: value }),
         '*',
       );
-    const finish = () => {
-      if (ended.current) return;
-      ended.current = true;
-      savePosition(userId, videoId, 0); // watched: next time from the start
-      endedCb.current?.();
-    };
+    const finish = () => finishRef.current();
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       let msg: { context?: string; event?: string; value?: { seconds?: number; duration?: number } };
@@ -70,6 +95,7 @@ export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, c
         send('addEventListener', 'ended');
       } else if (msg.event === 'timeupdate' && msg.value?.seconds != null) {
         const { seconds, duration } = msg.value;
+        heard.current = true;
         if (Math.abs(seconds - lastSaved.current) >= 5) {
           lastSaved.current = seconds;
           savePosition(userId, videoId, seconds);

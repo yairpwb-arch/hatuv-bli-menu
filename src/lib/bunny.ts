@@ -10,7 +10,7 @@ const PREFIX = 'bunny:';
 export const bunnyId = (videoUrl: string | null | undefined): string | null =>
   videoUrl?.startsWith(PREFIX) ? videoUrl.slice(PREFIX.length).trim() : null;
 
-export async function signedPlayerUrl(videoId: string): Promise<{ url: string; expires: number; signed: boolean } | null> {
+export async function signedPlayerUrl(videoId: string): Promise<{ url: string; expires: number; signed: boolean; seconds?: number | null } | null> {
   const { data, error } = await supabase.functions.invoke('bunny-video', { body: { action: 'sign', videoId } });
   if (error || !data?.url) return null;
   return data;

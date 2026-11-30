@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
-  Check, CheckCircle2, ChevronLeft, ChevronRight, Dumbbell, Maximize2, Minimize2, Minus, Pause,
+  Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Maximize2, Minimize2, Minus, Pause,
   Play as PlayIcon, Plus, Timer, TrendingUp, Trophy, X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { selectionHaptic, successHaptic, tapHaptic } from '@/lib/native';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { BunnyLoop } from '@/components/content/BunnyPlayer';
+import { useActiveWorkout } from '@/contexts/ActiveWorkoutContext';
 import type { WorkoutPlanDay, WorkoutPlanExercise } from '@/hooks/useWorkoutPlan';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -292,6 +293,9 @@ export default function WorkoutActiveSession({ planDay, exercises, onMinimize, o
   const startTimeRef = useRef(Date.now());
   const pauseStartRef = useRef<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  // The mini bar shows this clock while the screen is minimized.
+  const { elapsed: sharedClock } = useActiveWorkout();
+  sharedClock.current = elapsed;
   const [paused, setPaused] = useState(false);
   const [videoFullscreen, setVideoFullscreen] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
@@ -622,6 +626,10 @@ export default function WorkoutActiveSession({ planDay, exercises, onMinimize, o
           <div className="flex h-14 items-center gap-1 px-1">
             <button type="button" onClick={() => setConfirmFinish(true)} aria-label="סגירת האימון" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-pill text-foreground active:bg-card-inner">
               <X className="h-5 w-5" strokeWidth={2} />
+            </button>
+            {/* To the app and back (the mini bar): the workout keeps going. */}
+            <button type="button" onClick={() => { selectionHaptic(); onMinimize(); }} aria-label="מזעור, האימון ממשיך" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-pill text-foreground active:bg-card-inner">
+              <ChevronDown className="h-5 w-5" strokeWidth={2} />
             </button>
             <div className="min-w-0 flex-1 text-center">
               <p className="truncate text-[16px] font-bold leading-tight">{planDay.name}</p>

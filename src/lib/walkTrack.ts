@@ -65,9 +65,15 @@ export function clockLabel(totalSec: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
-/** Walking ~3.5 MET: kcal ≈ MET × kg × hours. Shown with "~". */
-export const estimateCalories = (weightKg: number | null, movingSec: number) =>
-  Math.round(3.5 * (weightKg || 70) * (movingSec / 3600));
+/**
+ * The calories the walk itself burned (above resting), from the distance and the pace,
+ * so standing still adds nothing. Walking costs about 0.5 kcal per kg per km (ACSM),
+ * a brisk pace a little more. Shown with "~".
+ */
+export function estimateCalories(weightKg: number | null, distanceM: number, paceSecKm: number | null) {
+  const perKgKm = paceSecKm == null || paceSecKm > 12 * 60 ? 0.5 : paceSecKm > 9 * 60 ? 0.55 : 0.65;
+  return Math.round(perKgKm * (weightKg || 70) * (distanceM / 1000));
+}
 
 export interface Split {
   km: number;
