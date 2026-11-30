@@ -38,16 +38,19 @@ workflows:
 
       - name: Set up code signing
         script: |
+          set -x
           keychain initialize
-          # The Live Activity's own bundle id (created once; "already exists" is fine).
-          app-store-connect bundle-ids create com.hatovblitafrit.hatovblitafrit.WorkoutLive --name "Hatov WorkoutLive" --platform IOS || true
-          # Not --strict-match-identifier: this also fetches/creates the profile
-          # for com.hatovblitafrit.hatovblitafrit.WorkoutLive.
-          app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit \
-            --type IOS_APP_STORE \
-            --create
+          # The app's own signing files (as before).
+          app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit             --type IOS_APP_STORE             --strict-match-identifier             --create
+          # The workout Live Activity (WorkoutLiveExtension) has its own bundle id and
+          # profile. Create the id once (an "already exists" error is fine), then fetch
+          # its profile explicitly — the build can't sign the extension without it.
+          app-store-connect bundle-ids create com.hatovblitafrit.hatovblitafrit.WorkoutLive             --name "Hatov WorkoutLive" --platform IOS             || echo "bundle id: not created (it probably exists already) — see the message above"
+          app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit.WorkoutLive             --type IOS_APP_STORE             --strict-match-identifier             --create
           keychain add-certificates
           xcode-project use-profiles
+          # Which target got which profile (in the log, for checking).
+          xcodebuild -project ios/App/App.xcodeproj -target WorkoutLiveExtension -configuration Release -showBuildSettings             | grep -E "PRODUCT_BUNDLE_IDENTIFIER|PROVISIONING_PROFILE_SPECIFIER|CODE_SIGN_STYLE" || true
 
       - name: Resolve SPM packages
         script: |
