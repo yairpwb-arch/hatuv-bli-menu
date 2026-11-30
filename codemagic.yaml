@@ -33,8 +33,16 @@ workflows:
       # target, added to the Xcode project here (scripts/ios-add-workout-live.rb).
       - name: Add the workout Live Activity
         script: |
-          gem list -i xcodeproj >/dev/null || gem install xcodeproj --no-document --user-install
-          ruby scripts/ios-add-workout-live.rb
+          # Off until its signing profile reaches the build (it failed: "WorkoutLiveExtension
+          # requires a provisioning profile"). To include it: Start new build → Environment
+          # variables → WORKOUT_LIVE_ACTIVITY = 1. Without it the app builds as before
+          # (the Android notification and everything else are unaffected).
+          if [ "$WORKOUT_LIVE_ACTIVITY" = "1" ]; then
+            gem list -i xcodeproj >/dev/null || gem install xcodeproj --no-document --user-install
+            ruby scripts/ios-add-workout-live.rb
+          else
+            echo "Workout Live Activity: skipped (WORKOUT_LIVE_ACTIVITY is not 1)"
+          fi
 
       - name: Set up code signing
         script: |
