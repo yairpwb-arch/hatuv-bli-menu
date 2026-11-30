@@ -11,15 +11,24 @@ import { SleepSchedule, bedtimeOf, isLegacySleepKey, sleepEventKey, wakeEventKey
 
 const mapKey = (userId: string) => `deviceCalendarSync:${userId}`;
 
-function readMap(userId: string): Record<string, string> {
+/** What was copied for one of our events: the phone's event id, its day, and what it looked like. */
+interface Copied {
+  id: string;
+  day?: string;
+  sig?: string;
+}
+
+function readMap(userId: string): Record<string, Copied> {
   try {
-    return JSON.parse(localStorage.getItem(mapKey(userId)) || '{}');
+    const raw = JSON.parse(localStorage.getItem(mapKey(userId)) || '{}') as Record<string, string | Copied>;
+    // Older versions kept just the id.
+    return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === 'string' ? { id: v } : v]));
   } catch {
     return {};
   }
 }
 
-function writeMap(userId: string, map: Record<string, string>) {
+function writeMap(userId: string, map: Record<string, Copied>) {
   try {
     localStorage.setItem(mapKey(userId), JSON.stringify(map));
   } catch {
@@ -46,7 +55,7 @@ export async function resyncSleepToDevice(userId: string, s: SleepSchedule): Pro
       { key: sleepEventKey(key, s), source: 'sleep', type: 'sleep', title: 'שינה', start: bedtimeOf(day, s), day: key, hasTime: true, done: false, readOnly: true },
     ] as CalEvent[];
   }).flat();
-  await syncToDeviceCalendar(userId, events);
+  await syncToDeviceCalendar(userId, events, { ask: false });
 }
 
 /** Wake-up / bedtime copies are short markers (5 minutes), not blocks. */
@@ -54,53 +63,105 @@ const SLEEP_MARK_MIN = 5;
 
 export type SyncResult = { status: 'ok'; added: number } | { status: 'denied' } | { status: 'unavailable' };
 
-/** Asks for calendar access (the OS only prompts the first time) and adds new events. */
-export async function syncToDeviceCalendar(userId: string, events: CalEvent[]): Promise<SyncResult> {
-  if (!isDeviceCalendarAvailable()) return { status: 'unavailable' };
-  const { CapacitorCalendar } = await import('@ebarooni/capacitor-calendar');
+const dayKey = (e: CalEvent) => e.day ?? format(e.start, 'yyyy-MM-dd');
 
-  // iOS 17+ can grant write-only access, which is all we need. Android has
-  // no write-only mode, and inserting needs the default calendar's id.
-  const { result } =
-    Capacitor.getPlatform() === 'ios'
-      ? await CapacitorCalendar.requestWriteOnlyCalendarAccess()
-      : await CapacitorCalendar.requestFullCalendarAccess();
-  if (result !== 'granted') return { status: 'denied' };
+/** When and how the copy should look: a change means delete and add again. */
+function times(e: CalEvent) {
+  const start = e.hasTime ? e.start : new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate());
+  const minutes = e.source === 'sleep' || e.source === 'habit' ? SLEEP_MARK_MIN : e.hasTime ? 30 : 24 * 60;
+  const end = e.end ?? new Date(start.getTime() + minutes * 60_000);
+  return { start, end, sig: `${e.title}|${start.getTime()}|${end.getTime()}|${e.hasTime ? 1 : 0}` };
+}
+
+let running: Promise<SyncResult> | null = null;
+
+/**
+ * Copies our events into the phone's calendar.
+ * - ask: request access (the OS only prompts the first time). Without it, runs only if access was already given.
+ * - window: the days these events cover. Copies of ours on those days that are no longer
+ *   in the list (moved or deleted) are removed from the phone; a changed time or title is replaced.
+ */
+export async function syncToDeviceCalendar(
+  userId: string,
+  events: CalEvent[],
+  opts: { ask?: boolean; window?: { from: string; to: string } } = {},
+): Promise<SyncResult> {
+  if (!isDeviceCalendarAvailable()) return { status: 'unavailable' };
+  // One at a time: two syncs together would add the same events twice.
+  while (running) await running.catch(() => undefined);
+  running = doSync(userId, events, opts.ask ?? true, opts.window);
+  try {
+    return await running;
+  } finally {
+    running = null;
+  }
+}
+
+async function doSync(userId: string, events: CalEvent[], ask: boolean, win?: { from: string; to: string }): Promise<SyncResult> {
+  const { CapacitorCalendar, CalendarPermissionScope } = await import('@ebarooni/capacitor-calendar');
+
+  if (ask) {
+    // iOS 17+ can grant write-only access, which is all we need. Android has
+    // no write-only mode, and inserting needs the default calendar's id.
+    const { result } =
+      Capacitor.getPlatform() === 'ios'
+        ? await CapacitorCalendar.requestWriteOnlyCalendarAccess()
+        : await CapacitorCalendar.requestFullCalendarAccess();
+    if (result !== 'granted') return { status: 'denied' };
+  } else {
+    const { result } = await CapacitorCalendar.checkPermission({ scope: CalendarPermissionScope.WRITE_CALENDAR });
+    if (result !== 'granted') return { status: 'denied' };
+  }
 
   const map = readMap(userId);
+  const current = new Map(events.map((e) => [e.key, e]));
+  const remove = async (key: string) => {
+    try {
+      await CapacitorCalendar.deleteEvent({ id: map[key].id });
+    } catch (err) {
+      console.warn('[deviceCalendar] could not remove', key, err);
+    }
+    delete map[key];
+  };
 
   // A day whose sleep hours changed: remove the old copy before adding the new
   // one. The old all-night "שינה" blocks go entirely, whatever the day.
   const isSleepKey = (k: string) => k.startsWith('sleep:') || k.startsWith('wake:') || k.startsWith('habit:');
   const dayOf = (k: string) => `${k.split(':')[0]}:${k.split(':')[1]}`;
   const days = new Set(events.filter((e) => isSleepKey(e.key)).map((e) => dayOf(e.key)));
-  const current = new Set(events.map((e) => e.key));
-  for (const [key, id] of Object.entries(map)) {
-    const stale = isLegacySleepKey(key) || (isSleepKey(key) && !current.has(key) && days.has(dayOf(key)));
-    if (!stale) continue;
-    try {
-      await CapacitorCalendar.deleteEvent({ id });
-    } catch (err) {
-      console.warn('[deviceCalendar] could not remove', key, err);
-    }
-    delete map[key];
+  for (const key of Object.keys(map)) {
+    const c = map[key];
+    const inWindow = !!win && !!c.day && c.day >= win.from && c.day <= win.to;
+    const stale =
+      isLegacySleepKey(key) ||
+      (isSleepKey(key) && !current.has(key) && days.has(dayOf(key))) ||
+      // Moved or deleted in the app.
+      (inWindow && !current.has(key));
+    if (stale) await remove(key);
   }
 
   let added = 0;
   for (const e of events) {
-    if (map[e.key]) continue;
-    const start = e.hasTime ? e.start : new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate());
-    const minutes = e.source === 'sleep' || e.source === 'habit' ? SLEEP_MARK_MIN : e.hasTime ? 30 : 24 * 60;
-    const end = e.end ?? new Date(start.getTime() + minutes * 60_000);
+    const t = times(e);
+    const had = map[e.key];
+    if (had) {
+      // Copied by an older version (no fingerprint): leave it, just note it.
+      if (!had.sig) {
+        map[e.key] = { ...had, day: dayKey(e), sig: t.sig };
+        continue;
+      }
+      if (had.sig === t.sig) continue;
+      await remove(e.key); // a new time or title
+    }
     try {
       const { id } = await CapacitorCalendar.createEvent({
         title: e.title,
-        startDate: start.getTime(),
-        endDate: end.getTime(),
+        startDate: t.start.getTime(),
+        endDate: t.end.getTime(),
         isAllDay: !e.hasTime,
         description: 'חטוב בלי תפריט',
       });
-      map[e.key] = id;
+      map[e.key] = { id, day: dayKey(e), sig: t.sig };
       added++;
     } catch (err) {
       console.warn('[deviceCalendar] could not add', e.key, err);

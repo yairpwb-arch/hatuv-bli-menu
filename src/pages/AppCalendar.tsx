@@ -17,6 +17,7 @@ import { Card, EmptyState, SecondaryButton } from '@/components/ds';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { isDeviceCalendarAvailable, syncToDeviceCalendar } from '@/lib/deviceCalendar';
+import { CALENDAR_CHANGED } from '@/lib/localReminders';
 
 type View = 'week' | 'month';
 /** The app header's height: the sticky block sits right under it. */
@@ -168,7 +169,11 @@ export default function AppCalendar() {
     const upcoming = cal.events.filter((e) => e.source !== 'activity' && e.start.getTime() >= new Date().setHours(0, 0, 0, 0));
     const res = await syncToDeviceCalendar(user.id, upcoming);
     setIsSyncing(false);
-    if (res.status === 'ok') toast.success(res.added ? `נוספו ${res.added} אירועים ליומן של הטלפון` : 'היומן של הטלפון כבר מעודכן');
+    // From now on the next 4 weeks follow by themselves (useDeviceCalendarSync).
+    if (res.status === 'ok') {
+      toast.success(res.added ? `נוספו ${res.added} אירועים ליומן של הטלפון` : 'היומן של הטלפון כבר מעודכן');
+      window.dispatchEvent(new Event(CALENDAR_CHANGED));
+    }
     else if (res.status === 'denied') toast.error('אין הרשאה ליומן. אפשר לאשר בהגדרות הטלפון');
     else toast('הסנכרון זמין באפליקציה בטלפון');
   };

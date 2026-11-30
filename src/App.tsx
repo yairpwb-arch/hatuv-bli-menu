@@ -162,6 +162,7 @@ import { BottomNav } from "./components/BottomNav";
 import { AppHeader } from "./components/AppHeader";
 import { ActiveWorkoutProvider, useActiveWorkout } from "@/contexts/ActiveWorkoutContext";
 import { useAppReminders } from "@/hooks/useAppReminders";
+import { useDeviceCalendarSync } from "@/hooks/useDeviceCalendarSync";
 import { UndoToaster } from "@/components/UndoToaster";
 import { ProgressReminder } from "@/components/ProgressReminder";
 import { WorkoutMiniBar } from "./components/WorkoutMiniBar";
@@ -218,6 +219,8 @@ function ProtectedRouteInner() {
   const { pathname } = useLocation();
   const { stage: onboardingStage } = useOnboarding(user?.id);
   useAppReminders(user?.id);
+  // The phone's calendar follows the app by itself, once access was given.
+  useDeviceCalendarSync(user?.id);
 
   if (isLoading) {
     return (

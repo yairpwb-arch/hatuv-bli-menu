@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { addDays, format, isToday } from 'date-fns';
 import { he } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight, Dumbbell, Footprints, Lock, Plus, Utensils } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Dumbbell, Footprints, Lock, Moon, Plus, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
 import { BottomSheet, PrimaryButton } from '@/components/ds';
 import { supabase } from '@/integrations/supabase/client';
@@ -15,7 +15,19 @@ import { selectionHaptic, tapHaptic } from '@/lib/native';
 import { cn } from '@/lib/utils';
 import { eatStyle } from '@/lib/eventStyle';
 
-const PX_PER_MIN = 1.6; // a 30-minute row = 48px
+const PX_PER_MIN = 1.6; // the default zoom: a 30-minute row = 48px
+// Pinch to zoom: from about 13 hours on a phone screen to an hour and a half.
+const MIN_PX = 0.5;
+const MAX_PX = 5;
+const ZOOM_KEY = 'calendarDayZoom';
+const readZoom = () => {
+  try {
+    const v = Number(localStorage.getItem(ZOOM_KEY));
+    return v >= MIN_PX && v <= MAX_PX ? v : PX_PER_MIN;
+  } catch {
+    return PX_PER_MIN;
+  }
+};
 const SNAP_MIN = 15;
 const LONG_PRESS_MS = 300;
 const MAX_COLS = 3;
@@ -65,7 +77,10 @@ interface Drag {
   start: Date;
 }
 
-/** One day on a vertical time axis, wake-up to bedtime; blocks can be dragged. */
+/**
+ * One day on a vertical time axis, from wake-up through the night to the next
+ * morning (sleep is a block of its own); blocks can be dragged, two fingers zoom.
+ */
 export default function AppCalendarDay() {
   const { day: dayParam } = useParams();
   const navigate = useNavigate();
@@ -78,19 +93,30 @@ export default function AppCalendarDay() {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [pending, setPending] = useState<{ event: CalEvent; start: Date } | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [px, setPx] = useState(readZoom);
+  const pxRef = useRef(px);
+  pxRef.current = px;
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(t);
   }, []);
 
-  // ── The axis: wake-up to bedtime ──
+  // ── The axis: wake-up, through bedtime and the night, to the next morning ──
   const wake = events.find((e) => e.source === 'sleep' && e.type === 'wake')?.start;
   const bed = events.find((e) => e.source === 'sleep' && e.type === 'sleep')?.start;
   const axisStart = wake ?? new Date(`${key}T07:00:00`);
-  const axisEnd = bed && bed > axisStart ? bed : new Date(axisStart.getTime() + 16 * 60 * MIN);
+  // The waking day (where things can be moved): wake-up to bedtime.
+  const dayEnd = bed && bed > axisStart ? bed : new Date(axisStart.getTime() + 16 * 60 * MIN);
+  // The page goes on to the next wake-up (a day later), and past anything planned later still.
+  const nextWake = new Date(axisStart.getTime() + 24 * 60 * MIN);
+  const lastEnd = Math.max(
+    0,
+    ...events.filter((e) => e.hasTime && e.source !== 'sleep').map((e) => (e.end ?? new Date(e.start.getTime() + 30 * MIN)).getTime()),
+  );
+  const axisEnd = new Date(Math.max(nextWake.getTime(), lastEnd + 30 * MIN));
   const totalMin = Math.round((axisEnd.getTime() - axisStart.getTime()) / MIN);
-  const yOf = (d: Date) => ((d.getTime() - axisStart.getTime()) / MIN) * PX_PER_MIN;
+  const yOf = (d: Date) => ((d.getTime() - axisStart.getTime()) / MIN) * px;
   const eatStart = events.find((e) => e.type === 'eat_start')?.start;
   const eatStop = events.find((e) => e.type === 'eat_stop')?.start;
 
@@ -132,7 +158,7 @@ export default function AppCalendarDay() {
       const d = dragRef.current;
       if (!d) return;
       lastY.current = e.clientY;
-      const delta = (e.pageY - d.y0) / PX_PER_MIN;
+      const delta = (e.pageY - d.y0) / pxRef.current;
       const snapped = Math.round(delta / SNAP_MIN) * SNAP_MIN;
       const start = new Date(d.start0.getTime() + snapped * MIN);
       if (start.getTime() !== d.start.getTime()) {
@@ -195,7 +221,7 @@ export default function AppCalendarDay() {
   /** Rules: inside wake-up → bedtime; a meal inside the eating window. */
   const fits = (e: CalEvent, start: Date) => {
     const end = new Date(start.getTime() + (e.end!.getTime() - e.start.getTime()));
-    if (start < axisStart || end > axisEnd) return 'רק בין הקימה לשינה';
+    if (start < axisStart || end > dayEnd) return 'רק בין הקימה לשינה';
     if (e.type === 'meal' && ((eatStart && start < eatStart) || (eatStop && end > eatStop))) return 'ארוחה נשארת בתוך חלון האכילה';
     return null;
   };
@@ -268,12 +294,66 @@ export default function AppCalendarDay() {
       action: { label: 'להגדרות', onClick: () => navigate('/app/settings') },
     });
 
+  // ── Two fingers: zoom the hours in and out, keeping the time under the fingers in place ──
+  const axisRef = useRef<HTMLDivElement>(null);
+  const pinch = useRef<{ dist: number; px0: number } | null>(null);
+  const anchor = useRef<{ min: number; clientY: number } | null>(null);
+  const pinched = useRef(false);
+  const fingers = (t: React.TouchList) => ({
+    dist: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY),
+    midY: (t[0].clientY + t[1].clientY) / 2,
+  });
+  const onPinchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 2 || drag) return;
+    pinch.current = { dist: fingers(e.touches).dist, px0: pxRef.current };
+    pinched.current = true;
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const onPinchMove = (e: React.TouchEvent) => {
+    const p = pinch.current;
+    if (!p || e.touches.length !== 2 || !axisRef.current) return;
+    const f = fingers(e.touches);
+    const next = Math.min(MAX_PX, Math.max(MIN_PX, p.px0 * (f.dist / p.dist)));
+    if (Math.abs(next - pxRef.current) < 0.01) return;
+    const top = axisRef.current.getBoundingClientRect().top;
+    anchor.current = { min: (f.midY - top) / pxRef.current, clientY: f.midY };
+    setPx(next);
+  };
+  const onPinchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length >= 2 || !pinch.current) return;
+    pinch.current = null;
+    try {
+      localStorage.setItem(ZOOM_KEY, String(Math.round(pxRef.current * 100) / 100));
+    } catch {
+      /* the zoom resets next time */
+    }
+  };
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    anchor.current = null;
+    if (!a || !axisRef.current) return;
+    const top = axisRef.current.getBoundingClientRect().top;
+    window.scrollBy(0, top + a.min * px - a.clientY);
+  }, [px]);
+  // Rows and labels thin out when zoomed far out.
+  const rowMin = px >= 1 ? 30 : 60;
+  const labelEvery = px >= 0.8 ? 60 : 120;
+
   const iconFor = (e: CalEvent) => (e.source === 'workout' ? Dumbbell : e.source === 'walk' ? Footprints : e.type === 'meal' ? Utensils : null);
 
   return (
-    <div className="min-h-screen pb-24">
+    <div className="min-h-screen pb-[calc(6rem+var(--app-safe-bottom))]">
       {/* Header stays put; the axis scrolls under it */}
-      <div className="sticky z-30 border-b border-line bg-background px-4 pb-3 pt-3" style={{ top: 'calc(3.5rem + var(--app-safe-top))' }}>
+      <div className="sticky z-30 border-b border-line bg-background px-4 pb-3 pt-2" style={{ top: 'calc(3.5rem + var(--app-safe-top))' }}>
+        <button
+          type="button"
+          onClick={() => navigate('/app/calendar')}
+          className="-mr-1 mb-1 inline-flex min-h-[36px] items-center gap-0.5 text-label font-semibold text-primary-soft"
+        >
+          <ChevronRight className="h-4 w-4" strokeWidth={2.25} />
+          ליומן
+        </button>
         <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={() => goDay(-1)} aria-label="היום הקודם" className="inline-flex h-11 w-11 items-center justify-center rounded-pill bg-card-inner">
             <ChevronRight className="h-5 w-5" strokeWidth={2} />
@@ -297,25 +377,34 @@ export default function AppCalendarDay() {
         </div>
       ) : (
         <div
+          ref={axisRef}
           className="relative mx-4 mt-4"
-          style={{ height: totalMin * PX_PER_MIN + 24, touchAction: drag ? 'none' : 'pan-y' }}
-          onTouchStart={(e) => (swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+          style={{ height: totalMin * px + 24, touchAction: drag ? 'none' : 'pan-y' }}
+          onTouchStart={(e) => {
+            if (e.touches.length === 1) pinched.current = false;
+            swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            onPinchStart(e);
+          }}
+          onTouchMove={onPinchMove}
           onTouchEnd={(e) => {
+            onPinchEnd(e);
+            if (e.touches.length) return;
             const s = swipe.current;
             swipe.current = null;
-            if (!s || drag) return;
+            if (!s || drag || pinched.current) return;
             const dx = e.changedTouches[0].clientX - s.x;
             const dy = e.changedTouches[0].clientY - s.y;
             if (Math.abs(dx) > 70 && Math.abs(dy) < 40) goDay(dx > 0 ? 1 : -1); // RTL: a swipe to the right goes forward
           }}
         >
           {/* Half-hour rows with hour labels */}
-          {Array.from({ length: Math.floor(totalMin / 30) + 1 }, (_, i) => {
-            const t = new Date(axisStart.getTime() + i * 30 * MIN);
+          {Array.from({ length: Math.floor(totalMin / rowMin) + 1 }, (_, i) => {
+            const t = new Date(axisStart.getTime() + i * rowMin * MIN);
+            const label = t.getMinutes() === 0 && (labelEvery === 60 || t.getHours() % 2 === 0);
             return (
-              <div key={i} className="absolute inset-x-0 flex items-start gap-2" style={{ top: i * 30 * PX_PER_MIN }}>
+              <div key={i} className="absolute inset-x-0 flex items-start gap-2" style={{ top: i * rowMin * px }}>
                 <span className="w-11 shrink-0 -translate-y-2 text-[11px] tabular-nums text-muted-foreground" dir="ltr">
-                  {t.getMinutes() === 0 ? hhmm(t) : ''}
+                  {label ? hhmm(t) : ''}
                 </span>
                 <span className={cn('h-px flex-1', t.getMinutes() === 0 ? 'bg-line' : 'bg-line/50')} />
               </div>
@@ -328,7 +417,11 @@ export default function AppCalendarDay() {
             <div aria-hidden className="pointer-events-none absolute left-0 top-0 bg-black/[0.06] dark:bg-black/25" style={{ right: 52, height: yOf(eatStart) }} />
           )}
           {eatStop && (
-            <div aria-hidden className="pointer-events-none absolute bottom-0 left-0 bg-black/[0.06] dark:bg-black/25" style={{ right: 52, top: yOf(eatStop) }} />
+            <div
+              aria-hidden
+              className="pointer-events-none absolute left-0 bg-black/[0.06] dark:bg-black/25"
+              style={{ right: 52, top: yOf(eatStop), height: Math.max(0, yOf(bed && bed > eatStop ? bed : axisEnd) - yOf(eatStop)) }}
+            />
           )}
           {eatStart && eatStop && (
             <div
@@ -336,6 +429,22 @@ export default function AppCalendarDay() {
               className="pointer-events-none absolute w-[3px] rounded-pill bg-success/30"
               style={{ right: 47, top: yOf(eatStart), height: yOf(eatStop) - yOf(eatStart) }}
             />
+          )}
+
+          {/* Sleep: bedtime to the next morning, one clear block */}
+          {bed && bed > axisStart && (
+            <button
+              type="button"
+              onClick={() => lockedTap({ ...events.find((e) => e.source === 'sleep' && e.type === 'sleep')!, title: 'שינה' })}
+              className="absolute left-0 overflow-hidden rounded-inner border border-indigo-400/40 bg-indigo-500/15 px-3 py-2 text-right"
+              style={{ right: 52, top: yOf(bed), height: Math.max(yOf(nextWake) - yOf(bed), 28) }}
+            >
+              <span className="flex items-center gap-1.5 text-label font-semibold text-indigo-500 dark:text-indigo-300">
+                <Moon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                שינה
+                <span dir="ltr" className="font-normal tabular-nums">{hhmm(bed)}–{hhmm(nextWake)}</span>
+              </span>
+            </button>
           )}
 
           {/* Blocks */}
@@ -361,7 +470,7 @@ export default function AppCalendarDay() {
                   )}
                   style={{
                     top: yOf(start),
-                    height: Math.max(len * PX_PER_MIN - 2, 26),
+                    height: Math.max(len * px - 2, 26),
                     right: `${pos.col * width}%`,
                     width: `calc(${width}% - 4px)`,
                     touchAction: dragging ? 'none' : 'pan-y',

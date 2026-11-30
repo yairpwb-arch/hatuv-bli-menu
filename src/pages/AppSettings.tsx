@@ -442,8 +442,11 @@ export default function AppSettings() {
     const { result } = platform === 'ios'
       ? await CapacitorCalendar.requestWriteOnlyCalendarAccess()
       : await CapacitorCalendar.requestFullCalendarAccess();
-    if (result === 'granted') setCalendarOn(true);
-    else await openAppSystemSettings();
+    if (result === 'granted') {
+      setCalendarOn(true);
+      // The app's calendar goes to the phone's right away (and keeps following it).
+      window.dispatchEvent(new Event(CALENDAR_CHANGED));
+    } else await openAppSystemSettings();
   };
 
   // ── Appearance / about ─────────────────────────────────────────────────────
