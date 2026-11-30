@@ -57,6 +57,12 @@
             android:name=".WorkoutLiveReceiver"
             android:exported="false" />
 
+        <!-- Hears the app being swiped away from the recent apps: the walk / workout notifications go -->
+        <service
+            android:name=".AppExitService"
+            android:exported="false"
+            android:stopWithTask="false" />
+
         <!-- Health Connect privacy-policy rationale (required by Health Connect).
              Android 13 and below: -->
         <activity

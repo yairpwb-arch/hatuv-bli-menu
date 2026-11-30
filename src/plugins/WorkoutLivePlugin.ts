@@ -38,7 +38,25 @@ export interface LiveDone {
   at: number;
 }
 
+/** A GPS walk, for the notification shade (Android). */
+export interface WalkLiveState {
+  /** Waiting for "התחל", or walking. */
+  phase: 'ready' | 'active';
+  paused: boolean;
+  /** When the walk clock started (ms, pauses taken out); null while paused / not started. */
+  clockFrom: number | null;
+  /** "2.34" */
+  distanceKm: string;
+  /** "9:51" or "—" */
+  pace: string;
+  /** "3,120" */
+  steps: string | null;
+}
+
 export interface WorkoutLivePlugin {
+  /** Android: the walk's notification (it replaces the location service's one and comes back if swiped away). */
+  walkSync(state: WalkLiveState): Promise<void>;
+  walkEnd(): Promise<void>;
   /** Shows (or updates) the lock screen / Dynamic Island / notification. */
   sync(state: LiveState): Promise<void>;
   /** Removes it. */

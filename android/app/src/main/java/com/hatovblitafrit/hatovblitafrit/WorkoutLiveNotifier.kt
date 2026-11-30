@@ -87,6 +87,7 @@ object WorkoutLiveNotifier {
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openApp(ctx))
+            .setDeleteIntent(broadcast(ctx, WorkoutLiveReceiver.ACTION_WORKOUT_DISMISSED, 3))
             .setSubText(progress)
 
         when {

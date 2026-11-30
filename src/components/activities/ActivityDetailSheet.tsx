@@ -11,12 +11,14 @@ import type { ActivityRow } from '@/hooks/useActivities';
 import { INTENSITY, kindInfo } from '@/lib/activityKinds';
 import { cn } from '@/lib/utils';
 import { decodePath, paceLabel, type Split } from '@/lib/walkTrack';
+import { activityPhotoUrls } from '@/lib/activityPhotos';
 
 // activity_tracks isn't in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
 
-export const activityTitle = (a: ActivityRow) => (a.kind === 'other' && a.custom_name ? a.custom_name : kindInfo(a.kind).label);
+/** The name the trainee gave it (a walk: "הליכה בפארק"), or the kind's own. */
+export const activityTitle = (a: ActivityRow) => a.custom_name?.trim() || kindInfo(a.kind).label;
 export const activityDistance = (a: ActivityRow) =>
   a.distance_m == null ? null : kindInfo(a.kind).distance === 'm' ? `${a.distance_m} מ'` : `${(a.distance_m / 1000).toFixed(2)} ק"מ`;
 const SOURCE: Record<ActivityRow['source'], string> = { manual: 'נרשם ידנית', gps: 'מעקב GPS', player: 'נגן האימון', watch: 'מהשעון' };
@@ -35,11 +37,23 @@ export function ActivityDetailSheet({ activity, onClose, onEdit, onDelete }: {
   const [confirm, setConfirm] = useState(false);
   const [track, setTrack] = useState<{ route: { lat: number; lng: number }[]; splits: Split[] } | null>(null);
   const [kept, setKept] = useState<ActivityRow | null>(null);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   // Keeps showing the activity while the sheet closes / the delete question is open.
   useEffect(() => {
     if (activity) setKept(activity);
   }, [activity]);
   const a = activity ?? kept;
+
+  useEffect(() => {
+    setPhotoUrl(null);
+    const path = activity?.photo_path;
+    if (!path) return;
+    let gone = false;
+    activityPhotoUrls([path]).then((m) => !gone && setPhotoUrl(m.get(path) ?? null));
+    return () => {
+      gone = true;
+    };
+  }, [activity]);
 
   useEffect(() => {
     setTrack(null);
@@ -84,6 +98,9 @@ export function ActivityDetailSheet({ activity, onClose, onEdit, onDelete }: {
     <>
       <BottomSheet open={!!activity && !confirm} onOpenChange={(o) => !o && onClose()} title={activityTitle(a)}>
         <div className="mb-5 space-y-3">
+          {photoUrl && (
+            <img src={photoUrl} alt={`תמונה מ${activityTitle(a)}`} className="max-h-80 w-full rounded-inner object-cover" />
+          )}
           {track && track.route.length > 1 && (
             <div className="h-56 w-full overflow-hidden rounded-inner">
               {/* Keyed by the activity, so the map is drawn afresh for each walk. */}

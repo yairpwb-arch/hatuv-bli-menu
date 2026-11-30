@@ -13,6 +13,7 @@ import org.json.JSONObject
  *   sync(state)  — show / update the ongoing notification
  *   end()        — remove it
  *   drainDone()  — sets marked with "סיימתי סט" since last time
+ *   walkSync(s) / walkEnd() — the GPS walk's notification
  * Event: 'setDone' when the button was tapped while the app is alive.
  */
 @CapacitorPlugin(name = "WorkoutLive")
@@ -47,6 +48,7 @@ class WorkoutLivePlugin : Plugin() {
         val state = JSONObject(call.data.toString())
         WorkoutLiveStore.save(ctx, state)
         WorkoutLiveNotifier.show(ctx)
+        AppExitService.start(ctx)
         call.resolve()
     }
 
@@ -54,6 +56,24 @@ class WorkoutLivePlugin : Plugin() {
     fun end(call: PluginCall) {
         WorkoutLiveStore.clear(context)
         WorkoutLiveNotifier.cancel(context)
+        AppExitService.stopIfIdle(context)
+        call.resolve()
+    }
+
+    /** The GPS walk's notification (see WalkLiveNotifier). */
+    @PluginMethod
+    fun walkSync(call: PluginCall) {
+        val ctx = context
+        WalkLiveNotifier.save(ctx, JSONObject(call.data.toString()))
+        WalkLiveNotifier.showSoon(ctx)
+        AppExitService.start(ctx)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun walkEnd(call: PluginCall) {
+        WalkLiveNotifier.end(context)
+        AppExitService.stopIfIdle(context)
         call.resolve()
     }
 

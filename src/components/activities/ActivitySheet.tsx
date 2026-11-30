@@ -16,6 +16,8 @@ import { BuiltExercise, WorkoutBuilder } from './WorkoutBuilder';
 
 type When = 'now' | 'planned';
 const MINUTES = [15, 30, 45, 60, 90];
+/** Kinds that may carry a name of their own ("הליכה בפארק"); "other" must have one. */
+const NAMED = new Set(['walk', 'hike']);
 
 const chip = (on: boolean) =>
   cn(
@@ -128,7 +130,8 @@ export function ActivitySheet({
     const id = await save(
       {
         kind,
-        custom_name: kind === 'other' ? customName.trim() : null,
+        // "Other" needs a name; a walk may have one (given when it was saved).
+        custom_name: kind === 'other' || NAMED.has(kind) ? customName.trim() || null : null,
         started_at: startedAt().toISOString(),
         duration_min: duration,
         distance_m: info.distance && km > 0 ? Math.round(info.distance === 'm' ? km : km * 1000) : null,
@@ -238,6 +241,9 @@ export function ActivitySheet({
 
           {kind === 'other' && (
             <Input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="מה עשית? (למשל: סקי)" className="h-12" autoFocus />
+          )}
+          {NAMED.has(kind) && (
+            <Input value={customName} onChange={(e) => setCustomName(e.target.value.slice(0, 60))} placeholder="שם להליכה (לא חובה)" className="h-12" />
           )}
 
           {info.strength && !existing && (

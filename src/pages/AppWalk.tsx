@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
-import { ChevronDown, Crosshair, MapPin, Pause, Play, Share2, Square, X } from 'lucide-react';
+import { Camera, ChevronDown, Crosshair, MapPin, Pause, Play, Share2, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PhotoSourceButtons } from '@/components/profile/PhotoSource';
+import { attachActivityPhoto } from '@/lib/activityPhotos';
+import { useWalkLive } from '@/lib/workoutLive';
 import { Switch } from '@/components/ui/switch';
 import { BottomSheet, PrimaryButton, SheetActions } from '@/components/ds';
 import { WalkMap } from '@/components/walk/WalkMap';
@@ -89,6 +93,17 @@ export default function AppWalk() {
   const [intensity, setIntensity] = useState<'easy' | 'medium' | 'hard' | null>(null);
   const [hideEnds, setHideEnds] = useState(true);
   const [saving, setSaving] = useState(false);
+  // Saved with the walk: a name ("הליכה בפארק") and a photo.
+  const [walkName, setWalkName] = useState('');
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  useEffect(() => {
+    if (!photo) return setPhotoPreview(null);
+    const url = URL.createObjectURL(photo);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
 
   const startedAt = useRef(0);
   const baseline = useRef<number | null>(null);
@@ -213,6 +228,21 @@ export default function AppWalk() {
   }, [points]);
   const calories = estimateCalories(profile?.current_weight ?? null, distance, avgPace);
   walk.live.current = { active: phase === 'active', movingSec, distance };
+  // Android: the walk in the notification shade (stays there until it's over).
+  useWalkLive(
+    phase === 'ready' || phase === 'countdown' || phase === 'active'
+      ? {
+          phase: phase === 'active' ? 'active' : 'ready',
+          paused: !!paused,
+          // The clock's start, so the notification counts by itself (pauses taken out;
+          // rounded, so it isn't re-sent every second).
+          clockFrom: phase === 'active' && !paused ? Math.round((Date.now() - movingMs) / 5000) * 5000 : null,
+          distanceKm: (distance / 1000).toFixed(2),
+          pace: paceLabel(avgPace),
+          steps: steps ? steps.toLocaleString('he-IL') : null,
+        }
+      : null,
+  );
   const quality = !fix ? 'searching' : fix.accuracy <= MAX_ACCURACY_M ? 'good' : 'weak';
 
   // ── Finish ──
@@ -227,7 +257,7 @@ export default function AppWalk() {
     setSaving(true);
     const id = await acts.save({
       kind: 'walk',
-      custom_name: null,
+      custom_name: walkName.trim() || null,
       started_at: new Date(startedAt.current).toISOString(),
       duration_min: Math.max(1, Math.round(movingSec / 60)),
       distance_m: Math.round(distance),
@@ -249,10 +279,16 @@ export default function AppWalk() {
         bounds: boundsOf(points),
       });
     }
+    if (!id) {
+      setSaving(false);
+      return toast.error('לא נשמר, נסו שוב');
+    }
+    const photoOk = photo ? await attachActivityPhoto(user.id, id, photo) : true;
+    if (photo) await acts.refresh();
     setSaving(false);
-    if (!id) return toast.error('לא נשמר, נסו שוב');
     successHaptic();
-    toast('ההליכה נשמרה');
+    if (photoOk) toast('ההליכה נשמרה');
+    else toast.error('ההליכה נשמרה, אבל התמונה לא נשמרה');
     walk.end();
     navigate('/app/workouts', { replace: pathname === '/app/walk' });
   };
@@ -343,6 +379,46 @@ export default function AppWalk() {
             </div>
           )}
 
+          <label className="block space-y-2">
+            <span className="text-label font-semibold">שם להליכה (לא חובה)</span>
+            <Input
+              value={walkName}
+              onChange={(e) => setWalkName(e.target.value.slice(0, 60))}
+              placeholder="למשל: הליכה בפארק"
+              className="h-12"
+              enterKeyHint="done"
+            />
+          </label>
+
+          <div className="space-y-2">
+            <p className="text-label font-semibold">תמונה מההליכה (לא חובה)</p>
+            {photoPreview ? (
+              <div className="relative overflow-hidden rounded-inner">
+                <img src={photoPreview} alt="התמונה מההליכה" className="max-h-72 w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setPhoto(null)}
+                  aria-label="הסרת התמונה"
+                  className="absolute left-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-background/85"
+                >
+                  <X className="h-5 w-5" strokeWidth={2} />
+                </button>
+              </div>
+            ) : pickingPhoto ? (
+              <PhotoSourceButtons
+                onPick={(f) => {
+                  setPhoto(f);
+                  setPickingPhoto(false);
+                }}
+              />
+            ) : (
+              <Button variant="outline" className="h-12 w-full" onClick={() => setPickingPhoto(true)}>
+                <Camera className="h-4 w-4" strokeWidth={2} />
+                הוספת תמונה
+              </Button>
+            )}
+          </div>
+
           <fieldset className="space-y-2">
             <legend className="text-label font-semibold">איך היה?</legend>
             <div className="grid grid-cols-3 gap-2">
@@ -382,17 +458,18 @@ export default function AppWalk() {
     );
   }
 
-  const stat = (label: string, value: string, big?: boolean) => (
-    <div className={cn('rounded-inner bg-card-inner px-3 py-3 text-center', big && 'col-span-2')}>
-      <p className={cn('tabular-nums', big ? 'text-[56px] font-bold leading-none' : 'text-card-title')} dir="ltr">{value}</p>
-      <p className="mt-1 text-label text-muted-foreground">{label}</p>
+  // Compact on small phones (an Android at 360×640 fits it all with the buttons in view).
+  const stat = (label: string, value: string) => (
+    <div className="rounded-inner bg-card-inner px-1.5 py-2 text-center">
+      <p className="truncate text-[clamp(17px,4.8vw,22px)] font-bold leading-tight tabular-nums" dir="ltr">{value}</p>
+      <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{label}</p>
     </div>
   );
 
   return (
     <div className="fixed inset-0 z-[55] flex flex-col bg-background safe-top" dir="rtl">
-      {/* Map: top half */}
-      <div className="relative h-1/2 w-full">
+      {/* Map: whatever room the numbers and buttons leave (they always fit) */}
+      <div className="relative min-h-[120px] w-full flex-1">
         <WalkMap
           route={points}
           current={fix}
@@ -427,8 +504,11 @@ export default function AppWalk() {
         )}
       </div>
 
-      {/* Numbers + controls: bottom half */}
-      <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-6 pt-4">
+      {/* Numbers + controls: as tall as they need, the buttons pinned at the bottom */}
+      <div
+        className="flex max-h-[75%] shrink-0 flex-col gap-3 px-4 pt-3"
+        style={{ paddingBottom: 'calc(0.75rem + var(--app-safe-bottom))' }}
+      >
         {phase === 'ready' && (
           <>
             {gpsError === 'denied' ? (
@@ -456,7 +536,7 @@ export default function AppWalk() {
               type="button"
               disabled={quality !== 'good'}
               onClick={begin}
-              className="mx-auto mt-2 flex h-28 w-28 items-center justify-center rounded-full bg-primary text-[22px] font-bold text-primary-foreground disabled:opacity-40"
+              className="mx-auto flex h-[clamp(84px,24vw,112px)] w-[clamp(84px,24vw,112px)] shrink-0 items-center justify-center rounded-full bg-primary text-[22px] font-bold text-primary-foreground disabled:opacity-40"
             >
               התחל
             </button>
@@ -469,21 +549,29 @@ export default function AppWalk() {
         )}
 
         {phase === 'countdown' && (
-          <div className="flex flex-1 items-center justify-center">
-            <span key={count} className="text-[120px] font-bold leading-none text-primary motion-safe:animate-scale-in">{count || ''}</span>
+          <div className="flex h-[clamp(140px,30vh,220px)] items-center justify-center">
+            <span key={count} className="text-[clamp(88px,26vw,120px)] font-bold leading-none text-primary motion-safe:animate-scale-in">{count || ''}</span>
           </div>
         )}
 
         {phase === 'active' && (
           <>
             {paused === 'auto' && <p className="text-center text-label font-semibold text-primary-soft">השהיה אוטומטית — ממשיכים כשתזוזו</p>}
-            <div className="grid grid-cols-2 gap-2">
-              {stat('זמן', clockLabel(movingSec), true)}
-              {stat('ק"מ', (distance / 1000).toFixed(2))}
-              {stat('קצב נוכחי', paceLabel(currentPace))}
-              {stat('קצב ממוצע', paceLabel(avgPace))}
-              {stat('צעדים', steps ? steps.toLocaleString('he-IL') : '—')}
-              {stat('קלוריות', `~${calories}`)}
+            {/* The numbers scroll only on a really tiny screen; the buttons below never move */}
+            <div className="min-h-0 space-y-2 overflow-y-auto">
+              <div className="rounded-inner bg-card-inner px-3 py-2 text-center">
+                <p className="text-[clamp(40px,12vw,56px)] font-bold leading-none tabular-nums" dir="ltr">{clockLabel(movingSec)}</p>
+                <p className="mt-1 text-label text-muted-foreground">זמן</p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {stat('ק"מ', (distance / 1000).toFixed(2))}
+                {stat('קצב נוכחי', paceLabel(currentPace))}
+                {stat('קצב ממוצע', paceLabel(avgPace))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {stat('צעדים', steps ? steps.toLocaleString('he-IL') : '—')}
+                {stat('קלוריות', `~${calories}`)}
+              </div>
             </div>
             {paused ? (
               <SheetActions>
@@ -504,6 +592,7 @@ export default function AppWalk() {
               </SheetActions>
             ) : (
               <PrimaryButton
+                className="shrink-0"
                 onClick={() => {
                   selectionHaptic();
                   setPaused('manual');

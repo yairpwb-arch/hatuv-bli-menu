@@ -25,9 +25,11 @@ export interface ActivityRow {
   steps: number | null;
   calories: number | null;
   avg_pace_sec_km?: number | null;
+  /** A photo the trainee added (activity-photos bucket). */
+  photo_path?: string | null;
 }
 
-export type ActivityInput = Omit<ActivityRow, 'id' | 'day' | 'status' | 'steps' | 'calories' | 'session_id' | 'avg_pace_sec_km'> & {
+export type ActivityInput = Omit<ActivityRow, 'id' | 'day' | 'status' | 'steps' | 'calories' | 'session_id' | 'avg_pace_sec_km' | 'photo_path'> & {
   session_id?: string | null;
   steps?: number | null;
   calories?: number | null;

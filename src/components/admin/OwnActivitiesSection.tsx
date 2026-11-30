@@ -6,6 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { ActivityKind, kindInfo } from '@/lib/activityKinds';
 import { cn } from '@/lib/utils';
 import { paceLabel } from '@/lib/walkTrack';
+import { activityPhotoUrls } from '@/lib/activityPhotos';
 
 // activities / calendar_events / my_workouts aren't in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,6 +42,7 @@ interface Logged {
   steps: number | null;
   calories: number | null;
   avg_pace_sec_km: number | null;
+  photo_path?: string | null;
 }
 
 /**
@@ -54,6 +56,8 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
   const [logged, setLogged] = useState<Logged[]>([]);
   const [workouts, setWorkouts] = useState<Map<string, { name: string; count: number }>>(new Map());
   const [loading, setLoading] = useState(true);
+  // Photos the trainee added to their walks.
+  const [photos, setPhotos] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
     let gone = false;
@@ -62,7 +66,7 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
       const now = new Date().toISOString();
       const [ev, acts, mine] = await Promise.all([
         db.from('calendar_events').select('*').eq('user_id', userId).in('type', ['walk', 'workout']).is('parent_id', null).order('starts_at', { ascending: true }),
-        db.from('activities').select('id, kind, custom_name, started_at, duration_min, distance_m, intensity, note, source, session_id, steps, calories, avg_pace_sec_km')
+        db.from('activities').select('*')
           .eq('user_id', userId).eq('status', 'done').order('started_at', { ascending: false }).limit(40),
         db.from('my_workouts').select('id, name, my_workout_exercises(id)').eq('user_id', userId),
       ]);
@@ -71,6 +75,8 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
       // Still ahead: a series without an end (or not ended yet), or a one-off from now on.
       setPlanned(all.filter((e) => (e.repeat_rule ? !e.repeat_until || e.repeat_until >= now.slice(0, 10) : e.starts_at >= now)));
       setLogged((acts.data ?? []) as Logged[]);
+      const paths = ((acts.data ?? []) as Logged[]).map((x) => x.photo_path ?? '').filter(Boolean);
+      if (paths.length) activityPhotoUrls(paths).then((m) => !gone && setPhotos(m));
       setWorkouts(new Map(((Array.isArray(mine.data) ? mine.data : []) as { id: string; name: string; my_workout_exercises: unknown[] }[]).map((w) => [w.id, { name: w.name, count: w.my_workout_exercises?.length ?? 0 }])));
       setLoading(false);
     })();
@@ -148,9 +154,15 @@ export function OwnActivitiesSection({ userId }: { userId: string }) {
             ].filter(Boolean);
             return (
               <div key={a.id} className={cn('flex items-center gap-2.5 rounded-xl border px-3 py-2.5', walk ? 'border-success/25' : 'border-sky-500/30')}>
-                <div className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', walk ? 'bg-success/15' : 'bg-sky-500/15')}>
-                  <info.Icon className={cn('h-3.5 w-3.5', walk ? 'text-success' : 'text-sky-600')} />
-                </div>
+                {a.photo_path && photos.get(a.photo_path) ? (
+                  <a href={photos.get(a.photo_path)} target="_blank" rel="noreferrer" className="shrink-0" aria-label="התמונה מהפעילות">
+                    <img src={photos.get(a.photo_path)} alt="" className="h-12 w-12 rounded-lg object-cover" />
+                  </a>
+                ) : (
+                  <div className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', walk ? 'bg-success/15' : 'bg-sky-500/15')}>
+                    <info.Icon className={cn('h-3.5 w-3.5', walk ? 'text-success' : 'text-sky-600')} />
+                  </div>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">
                     {a.custom_name ?? info.label}

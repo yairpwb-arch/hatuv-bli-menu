@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { decodePath } from '@/lib/walkTrack';
 import { RouteThumb } from '@/components/walk/RouteThumb';
+import { activityPhotoUrls } from '@/lib/activityPhotos';
 import { format } from 'date-fns';
 import { he } from 'date-fns/locale';
 import { Card } from '@/components/ds';
@@ -47,6 +48,13 @@ export function ActivitiesHistory({ activities, onEdit, onDelete }: {
         setRoutes(new Map((data ?? []).map((r) => [r.activity_id, decodePath(r.path)]))),
       );
   }, [gpsIds]);
+  // A photo the trainee added comes first (then the route drawing, then the icon).
+  const [photos, setPhotos] = useState<Map<string, string>>(new Map());
+  const photoPaths = list.map((a) => a.photo_path).filter(Boolean).join(',');
+  useEffect(() => {
+    if (!photoPaths) return;
+    activityPhotoUrls(photoPaths.split(',')).then(setPhotos);
+  }, [photoPaths]);
   if (list.length === 0) return null;
 
   return (
@@ -60,7 +68,9 @@ export function ActivitiesHistory({ activities, onEdit, onDelete }: {
             return (
               <li key={a.id}>
                 <button type="button" onClick={() => setOpen(a)} className="flex min-h-[56px] w-full items-center gap-3 py-2 text-right">
-                  {routes.get(a.id) ? (
+                  {a.photo_path && photos.get(a.photo_path) ? (
+                    <img src={photos.get(a.photo_path)} alt="" className="h-12 w-12 shrink-0 rounded-inner object-cover" />
+                  ) : routes.get(a.id) ? (
                     <RouteThumb route={routes.get(a.id)!} className="h-12 w-12 shrink-0 rounded-inner bg-card-inner" />
                   ) : (
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-inner bg-card-inner text-primary">

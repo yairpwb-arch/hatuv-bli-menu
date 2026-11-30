@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { App } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
-import { WorkoutLive, type LiveDone, type LiveState } from '@/plugins/WorkoutLivePlugin';
+import { WorkoutLive, type LiveDone, type LiveState, type WalkLiveState } from '@/plugins/WorkoutLivePlugin';
 
 const native = Capacitor.isNativePlatform();
 const quiet = (p: Promise<unknown>) => p.catch(() => undefined);
@@ -66,6 +66,35 @@ export function useWorkoutLive(state: LiveState | null, onDone: (items: LiveDone
   useEffect(
     () => () => {
       if (native) quiet(WorkoutLive.end());
+    },
+    [],
+  );
+}
+
+const android = Capacitor.getPlatform() === 'android';
+
+/**
+ * The GPS walk in the notification shade (Android): distance, pace, steps and
+ * a running clock. It stays put while the walk is on (swiped away, it comes
+ * right back) and goes when the walk ends. `state: null` removes it.
+ */
+export function useWalkLive(state: WalkLiveState | null) {
+  const last = useRef('');
+  useEffect(() => {
+    if (!android) return;
+    if (!state) {
+      if (last.current) quiet(WorkoutLive.walkEnd());
+      last.current = '';
+      return;
+    }
+    const key = JSON.stringify(state);
+    if (key === last.current) return;
+    last.current = key;
+    quiet(WorkoutLive.walkSync(state));
+  }, [state]);
+  useEffect(
+    () => () => {
+      if (android) quiet(WorkoutLive.walkEnd());
     },
     [],
   );
