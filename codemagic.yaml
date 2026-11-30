@@ -38,19 +38,18 @@ workflows:
 
       - name: Set up code signing
         script: |
-          # Stop at the first failing command (else only the last line counts and errors hide).
           set -ex
+          # The certificate and profiles come from ios_signing above (Codemagic's
+          # automatic signing): it fetches the app's profile and, by the same prefix,
+          # the workout Live Activity's (com.hatovblitafrit.hatovblitafrit.WorkoutLive).
+          # Here they're only put in a keychain and applied to the targets.
+          # (No fetch-signing-files here: it needs a private key that isn't set, and it
+          # always failed quietly.)
           keychain initialize
-          # The app's own signing files (as before).
-          app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit             --type IOS_APP_STORE             --strict-match-identifier             --create
-          # The workout Live Activity (WorkoutLiveExtension) has its own bundle id and
-          # profile. Create the id once (an "already exists" error is fine), then fetch
-          # its profile explicitly — the build can't sign the extension without it.
-          app-store-connect bundle-ids create com.hatovblitafrit.hatovblitafrit.WorkoutLive             --name "Hatov WorkoutLive" --platform IOS             || echo "bundle id: not created (it probably exists already) — see the message above"
-          app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit.WorkoutLive             --type IOS_APP_STORE             --strict-match-identifier             --create
           keychain add-certificates
           xcode-project use-profiles
-          # Which target got which profile (in the log, for checking).
+          # Which profile each target got (for checking in the log).
+          ls -1 ~/Library/MobileDevice/Provisioning\ Profiles/ || true
           xcodebuild -project ios/App/App.xcodeproj -target WorkoutLiveExtension -configuration Release -showBuildSettings             | grep -E "PRODUCT_BUNDLE_IDENTIFIER|PROVISIONING_PROFILE_SPECIFIER|CODE_SIGN_STYLE" || true
 
       - name: Resolve SPM packages
