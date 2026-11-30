@@ -13,6 +13,10 @@
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		BB00AA11223344550000001 /* StepSyncHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00AA11223344550000002 /* StepSyncHelper.swift */; };
 		BB00AA11223344550000003 /* StepSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00AA11223344550000004 /* StepSyncPlugin.swift */; };
+		CC00AA112233445566770001 /* WorkoutLiveShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC00AA112233445566770002 /* WorkoutLiveShared.swift */; };
+		CC00AA112233445566770003 /* WorkoutLiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC00AA112233445566770004 /* WorkoutLiveStore.swift */; };
+		CC00AA112233445566770005 /* WorkoutLivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC00AA112233445566770006 /* WorkoutLivePlugin.swift */; };
+		CC00AA112233445566770007 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC00AA112233445566770008 /* MainViewController.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
@@ -26,6 +30,10 @@
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		BB00AA11223344550000002 /* StepSyncHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepSyncHelper.swift; sourceTree = "<group>"; };
 		BB00AA11223344550000004 /* StepSyncPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepSyncPlugin.swift; sourceTree = "<group>"; };
+		CC00AA112233445566770002 /* WorkoutLiveShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveShared.swift; sourceTree = "<group>"; };
+		CC00AA112233445566770004 /* WorkoutLiveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveStore.swift; sourceTree = "<group>"; };
+		CC00AA112233445566770006 /* WorkoutLivePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLivePlugin.swift; sourceTree = "<group>"; };
+		CC00AA112233445566770008 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -70,6 +78,10 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				BB00AA11223344550000002 /* StepSyncHelper.swift */,
 				BB00AA11223344550000004 /* StepSyncPlugin.swift */,
+				CC00AA112233445566770002 /* WorkoutLiveShared.swift */,
+				CC00AA112233445566770004 /* WorkoutLiveStore.swift */,
+				CC00AA112233445566770006 /* WorkoutLivePlugin.swift */,
+				CC00AA112233445566770008 /* MainViewController.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -164,6 +176,10 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				BB00AA11223344550000001 /* StepSyncHelper.swift in Sources */,
 				BB00AA11223344550000003 /* StepSyncPlugin.swift in Sources */,
+				CC00AA112233445566770001 /* WorkoutLiveShared.swift in Sources */,
+				CC00AA112233445566770003 /* WorkoutLiveStore.swift in Sources */,
+				CC00AA112233445566770005 /* WorkoutLivePlugin.swift in Sources */,
+				CC00AA112233445566770007 /* MainViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -307,6 +323,13 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 65;
 				INFOPLIST_FILE = App/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-weak_framework",
+					ActivityKit,
+					"-weak_framework",
+					AppIntents,
+				);
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -331,6 +354,13 @@
 				DEVELOPMENT_TEAM = AG8NCXSNC8;
 				CURRENT_PROJECT_VERSION = 65;
 				INFOPLIST_FILE = App/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-weak_framework",
+					ActivityKit,
+					"-weak_framework",
+					AppIntents,
+				);
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

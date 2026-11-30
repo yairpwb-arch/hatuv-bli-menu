@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // Register custom plugins BEFORE super.onCreate()
         registerPlugin(StepCounterPlugin.class);
+        registerPlugin(WorkoutLivePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

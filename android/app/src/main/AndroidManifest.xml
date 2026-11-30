@@ -52,6 +52,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- The workout outside the app: "סיימתי סט" in the notification, and the rest-over alert -->
+        <receiver
+            android:name=".WorkoutLiveReceiver"
+            android:exported="false" />
+
         <!-- Health Connect privacy-policy rationale (required by Health Connect).
              Android 13 and below: -->
         <activity
@@ -94,6 +99,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <!-- Push notifications (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16: the active workout as a Live Update (status bar chip) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- GPS walk (background-geolocation adds the location + foreground-service permissions).
          GPS isn't required to install the app: the walk just isn't offered without it. -->
     <uses-feature android:name="android.hardware.location.gps" android:required="false" tools:replace="android:required" />

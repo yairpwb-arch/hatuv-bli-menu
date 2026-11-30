@@ -49,6 +49,8 @@
 	<string>כדי למדוד מרחק ומסלול בהליכה. המיקום נשמר רק אצלך.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>כדי להמשיך למדוד את ההליכה גם כשהמסך נעול. המיקום נשמר רק אצלך.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

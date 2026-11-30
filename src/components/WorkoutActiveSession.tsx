@@ -14,6 +14,8 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { BunnyLoop } from '@/components/content/BunnyPlayer';
 import { useActiveWorkout } from '@/contexts/ActiveWorkoutContext';
+import { useWorkoutLive } from '@/lib/workoutLive';
+import type { LiveDone, LiveState, LiveStep } from '@/plugins/WorkoutLivePlugin';
 import type { WorkoutPlanDay, WorkoutPlanExercise } from '@/hooks/useWorkoutPlan';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -307,6 +309,12 @@ export default function WorkoutActiveSession({ planDay, exercises, onMinimize, o
   );
   const [ptr, setPtr] = useState<Pointer>({ ex: 0, set: 0 });
   const [rest, setRest] = useState<{ endsAt: number; total: number } | null>(null);
+  // The latest entries / pointer: sets marked on the lock screen are applied one
+  // after another, before React re-renders.
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const ptrRef = useRef(ptr);
+  ptrRef.current = ptr;
 
   const exerciseIds = useMemo(() => exercises.map((e) => e.exercise_id), [exercises]);
   const { history } = useExerciseHistory(user?.id, exerciseIds);
@@ -412,36 +420,48 @@ export default function WorkoutActiveSession({ planDay, exercises, onMinimize, o
     setEntries((prev) => prev.map((sets, ei) => (ei !== ptr.ex ? sets : sets.map((s, si) => (si === ptr.set ? { ...s, [field]: value } : s)))));
   };
 
-  const markDone = async () => {
-    const ex = exercises[ptr.ex];
-    const cur = entries[ptr.ex][ptr.set];
+  /**
+   * Marks a set done: "בוצע" here, or "סיימתי סט" on the lock screen / in the
+   * notification (`outside`, with when it was tapped — the rest started then).
+   */
+  const completeSet = async (at: Pointer, outside?: { at: number }) => {
+    const list = entriesRef.current;
+    const ex = exercises[at.ex];
+    const cur = list[at.ex]?.[at.set];
+    if (!ex || !cur) return;
+    // Already marked here (the same tap reported twice): nothing more to do.
+    if (outside && cur.status === 'done') return;
     const reps = num(cur.reps);
     const weight = num(cur.weight);
-    successHaptic();
+    if (!outside) successHaptic();
 
-    const next = entries.map((sets, ei) =>
+    const next = list.map((sets, ei) =>
       sets.map((s, si) => {
-        if (ei === ptr.ex && si === ptr.set) return { ...s, status: 'done' as SetStatus };
+        if (ei === at.ex && si === at.set) return { ...s, status: 'done' as SetStatus };
         // Carry today's numbers to the next untouched set of the same exercise.
-        if (ei === ptr.ex && si === ptr.set + 1 && s.status === 'pending' && !s.weight && !s.reps) {
+        if (ei === at.ex && si === at.set + 1 && s.status === 'pending' && !s.weight && !s.reps) {
           return { ...s, weight: cur.weight, reps: cur.reps };
         }
         return s;
       }),
     );
+    entriesRef.current = next;
     setEntries(next);
 
     const wasDone = cur.status === 'done';
-    const following = nextPending(next, ptr);
+    const following = nextPending(next, at);
     if (wasDone) {
       // Editing a finished set: just save the new numbers, stay put.
     } else if (!following) {
       setRest(null);
       setPhase('summary');
     } else {
+      ptrRef.current = following;
       setPtr(following);
       const seconds = ex.rest_seconds ?? 60;
-      if (seconds > 0) setRest({ endsAt: Date.now() + seconds * 1000, total: seconds });
+      const endsAt = (outside?.at ?? Date.now()) + seconds * 1000;
+      if (seconds > 0 && endsAt > Date.now()) setRest({ endsAt, total: seconds });
+      else if (outside) setRest(null);
     }
 
     if (user) {
@@ -450,7 +470,7 @@ export default function WorkoutActiveSession({ planDay, exercises, onMinimize, o
         clientSessionId,
         planDayId: planDay.id,
         exerciseId: ex.exercise_id,
-        setNumber: ptr.set + 1,
+        setNumber: at.set + 1,
         reps,
         weightKg: weight,
         repsMaxTarget: ex.reps_max,
@@ -458,6 +478,51 @@ export default function WorkoutActiveSession({ planDay, exercises, onMinimize, o
       if (!ok) toast({ title: 'הסט לא נשמר בשרת', description: 'הוא יישמר יחד עם האימון בסיום', variant: 'destructive' });
     }
   };
+  const markDone = () => completeSet(ptr);
+
+  // ── Outside the app: lock screen / Dynamic Island / notification ──
+  const targetOf = (exIdx: number, setIdx: number): string => {
+    const pe = exercises[exIdx];
+    const e = entries[exIdx]?.[setIdx];
+    if (!pe || !e) return '';
+    if (pe.target_seconds != null) return pe.target_seconds < 60 ? `${pe.target_seconds} שניות` : `${Math.round(pe.target_seconds / 60)} דקות`;
+    const w = num(e.weight);
+    const r = num(e.reps);
+    if (w || r != null) return performanceLabel({ weightKg: w, reps: r });
+    return pe.reps_min === pe.reps_max ? `${pe.reps_min} חזרות` : `${pe.reps_min}–${pe.reps_max} חזרות`;
+  };
+  const liveSteps: LiveStep[] = (() => {
+    const order: Pointer[] = [];
+    const flat: Pointer[] = entries.flatMap((sets, e) => sets.map((_, st) => ({ ex: e, set: st })));
+    const from = Math.max(0, flat.findIndex((p) => p.ex === ptr.ex && p.set === ptr.set));
+    for (let k = 0; k < flat.length; k++) {
+      const p = flat[(from + k) % flat.length];
+      if (entries[p.ex][p.set].status === 'pending') order.push(p);
+    }
+    return order.map((p) => ({
+      ex: p.ex,
+      set: p.set,
+      name: exercises[p.ex].exercises.name,
+      setLabel: `סט ${p.set + 1} מתוך ${exercises[p.ex].sets}`,
+      target: targetOf(p.ex, p.set),
+      restSec: exercises[p.ex].rest_seconds ?? 60,
+    }));
+  })();
+  const liveState: LiveState | null =
+    phase === 'workout' && liveSteps.length > 0
+      ? {
+          title: planDay.name,
+          startedAt: startTimeRef.current,
+          steps: liveSteps,
+          done: setsDone,
+          total: totalSets,
+          restEndsAt: rest?.endsAt ?? null,
+          paused,
+        }
+      : null;
+  useWorkoutLive(liveState, async (items: LiveDone[]) => {
+    for (const it of items) await completeSet({ ex: it.ex, set: it.set }, { at: it.at });
+  });
 
   const skipSet = () => {
     selectionHaptic();

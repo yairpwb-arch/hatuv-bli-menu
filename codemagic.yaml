@@ -29,9 +29,20 @@ workflows:
       - name: Capacitor sync
         script: npx cap sync ios
 
+      # The workout on the lock screen / Dynamic Island: a widget extension
+      # target, added to the Xcode project here (scripts/ios-add-workout-live.rb).
+      - name: Add the workout Live Activity
+        script: |
+          gem list -i xcodeproj >/dev/null || gem install xcodeproj --no-document --user-install
+          ruby scripts/ios-add-workout-live.rb
+
       - name: Set up code signing
         script: |
           keychain initialize
+          # The Live Activity's own bundle id (created once; "already exists" is fine).
+          app-store-connect bundle-ids create com.hatovblitafrit.hatovblitafrit.WorkoutLive --name "Hatov WorkoutLive" --platform IOS || true
+          # Not --strict-match-identifier: this also fetches/creates the profile
+          # for com.hatovblitafrit.hatovblitafrit.WorkoutLive.
           app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit \
             --type IOS_APP_STORE \
             --create
@@ -65,3 +76,44 @@ workflows:
         auth: integration
         submit_to_testflight: true
         expire_build_submitted_for_review: false
+
+  # Compiles the iPhone app (with the workout Live Activity) for the simulator:
+  # no signing, nothing uploaded. To check native changes before a release.
+  ios-check:
+    name: iOS build check (no upload)
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+
+    environment:
+      groups:
+        - app_keys
+      xcode: latest
+      node: 22
+
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+
+      - name: Build web app
+        script: npm run build
+
+      - name: Capacitor sync
+        script: npx cap sync ios
+
+      - name: Add the workout Live Activity
+        script: |
+          gem list -i xcodeproj >/dev/null || gem install xcodeproj --no-document --user-install
+          ruby scripts/ios-add-workout-live.rb
+
+      - name: Build for the simulator
+        script: |
+          xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO | tee /tmp/xcodebuild.log | grep -E "error:|warning: .*WorkoutLive|BUILD" || true
+          grep -q "BUILD SUCCEEDED" /tmp/xcodebuild.log
+
+    artifacts:
+      - /tmp/xcodebuild.log
