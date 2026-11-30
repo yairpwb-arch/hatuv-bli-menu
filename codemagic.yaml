@@ -38,7 +38,8 @@ workflows:
 
       - name: Set up code signing
         script: |
-          set -x
+          # Stop at the first failing command (else only the last line counts and errors hide).
+          set -ex
           keychain initialize
           # The app's own signing files (as before).
           app-store-connect fetch-signing-files com.hatovblitafrit.hatovblitafrit             --type IOS_APP_STORE             --strict-match-identifier             --create
