@@ -12,6 +12,8 @@ public class WorkoutLivePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "sync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drainDone", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "walkSync", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "walkEnd", returnType: CAPPluginReturnPromise),
     ]
 
     override public func load() {
@@ -47,6 +49,22 @@ public class WorkoutLivePlugin: CAPPlugin, CAPBridgedPlugin {
         WorkoutLiveStore.clear()
         Task {
             await WorkoutLiveStore.endActivity()
+            call.resolve()
+        }
+    }
+
+    /// The GPS walk on the lock screen / in the Dynamic Island.
+    @objc func walkSync(_ call: CAPPluginCall) {
+        let s = call.jsObjectRepresentation as [String: Any]
+        Task {
+            await WorkoutLiveStore.walkSync(s)
+            call.resolve()
+        }
+    }
+
+    @objc func walkEnd(_ call: CAPPluginCall) {
+        Task {
+            await WorkoutLiveStore.walkEnd()
             call.resolve()
         }
     }

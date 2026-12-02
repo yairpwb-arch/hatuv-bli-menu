@@ -262,14 +262,25 @@ export async function afterReply(db: SupabaseClient, chatId: string, userId: str
 
 // ── The changes ───────────────────────────────────────────────────────────────
 
+/**
+ * Rest between sets, the coaches' rule (2.12.2026): 2:30 for every exercise,
+ * 1:00 for abs — an exercise whose main muscle (the first in the library) is
+ * the belly ("בטן", "בטן צידית", "בטן תחתונה"…). Set here, not left to the model.
+ */
+export const REST_SECONDS = 150;
+export const REST_SECONDS_ABS = 60;
+export const restFor = (muscleGroups: unknown): number =>
+  Array.isArray(muscleGroups) && typeof muscleGroups[0] === 'string' && muscleGroups[0].trim().startsWith('בטן') ? REST_SECONDS_ABS : REST_SECONDS;
+
 interface Change { op: 'update' | 'swap' | 'add' | 'remove'; ex?: string; day?: string; to?: string; sets?: number; reps_min?: number; reps_max?: number; rest_seconds?: number; notes?: string; why?: string }
 
 const OPS_HELP = `פעולות (רק השדות שמשתנים):
-{"op":"update","ex":"E3","sets":4,"reps_min":8,"reps_max":10,"rest_seconds":90,"notes":"12.5 ק\\"ג","why":"..."}
-{"op":"swap","ex":"E2","to":"שם מדויק מהספרייה","why":"..."}  (אפשר גם sets/reps_min/reps_max/rest_seconds/notes)
-{"op":"add","day":"D1","to":"שם מדויק מהספרייה","sets":3,"reps_min":10,"reps_max":12,"rest_seconds":60,"why":"..."}
+{"op":"update","ex":"E3","sets":4,"reps_min":8,"reps_max":10,"notes":"12.5 ק\\"ג","why":"..."}
+{"op":"swap","ex":"E2","to":"שם מדויק מהספרייה","why":"..."}  (אפשר גם sets/reps_min/reps_max/notes)
+{"op":"add","day":"D1","to":"שם מדויק מהספרייה","sets":3,"reps_min":10,"reps_max":12,"why":"..."}
 {"op":"remove","ex":"E4","why":"..."}
-המלצת משקל נכתבת בשדה notes. תרגיל חדש: רק בשם מדויק מהספרייה.`;
+המלצת משקל נכתבת בשדה notes. תרגיל חדש: רק בשם מדויק מהספרייה.
+המנוחה בין סטים קבועה ולא משנים אותה: 2:30 דקות בכל תרגיל, ודקה בתרגילי בטן.`;
 
 function fieldsText(c: Change) {
   const f: string[] = [];
@@ -316,6 +327,9 @@ async function applyChanges(db: SupabaseClient, userId: string, changes: Change[
   const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
   const byName = new Map(lib.map((x) => [norm(x.name), x]));
   const exIds = new Set(plan.exercises.map((x) => x.id));
+  const libById = new Map(lib.map((x) => [x.id as string, x]));
+  /** The rest for the exercise this change ends with (2:30, abs 1:00). */
+  const restOf = (exerciseId: string | undefined) => restFor(exerciseId ? libById.get(exerciseId)?.muscle_groups : undefined);
   const dayIds = new Set(plan.days.map((d) => d.id));
   const out: string[] = [];
   for (const c of changes) {
@@ -329,6 +343,9 @@ async function applyChanges(db: SupabaseClient, userId: string, changes: Change[
     if ((c.op === 'swap' || c.op === 'add') && !lib1) error = `אין בספרייה תרגיל בשם "${c.to}"`;
     if (!error) {
       const f = fields(c);
+      // The rest isn't the model's to choose: always the coaches' rule.
+      const finalExercise = c.op === 'swap' || c.op === 'add' ? lib1?.id : plan.exercises.find((x) => x.id === target)?.exerciseId;
+      if (c.op !== 'remove') f.rest_seconds = restOf(finalExercise);
       const res =
         c.op === 'update' ? await db.from('workout_plan_exercises').update(f).eq('id', target!) :
         c.op === 'remove' ? await db.from('workout_plan_exercises').delete().eq('id', target!) :
@@ -337,7 +354,7 @@ async function applyChanges(db: SupabaseClient, userId: string, changes: Change[
           const dayId = c.day ? refs[c.day]?.id : undefined;
           if (!dayId || !dayIds.has(dayId)) return { error: { message: 'יום האימון לא נמצא' } };
           const last = Math.max(-1, ...plan.exercises.filter((x) => x.dayId === dayId).map((x) => x.sort));
-          return await db.from('workout_plan_exercises').insert({ plan_day_id: dayId, exercise_id: lib1!.id, sets: 3, reps_min: 10, reps_max: 12, rest_seconds: 60, ...f, sort_order: last + 1 });
+          return await db.from('workout_plan_exercises').insert({ plan_day_id: dayId, exercise_id: lib1!.id, sets: 3, reps_min: 10, reps_max: 12, ...f, sort_order: last + 1 });
         })();
       if (res.error) error = res.error.message;
     }

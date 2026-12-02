@@ -71,17 +71,16 @@ export function useWorkoutLive(state: LiveState | null, onDone: (items: LiveDone
   );
 }
 
-const android = Capacitor.getPlatform() === 'android';
-
 /**
- * The GPS walk in the notification shade (Android): distance, pace, steps and
- * a running clock. It stays put while the walk is on (swiped away, it comes
- * right back) and goes when the walk ends. `state: null` removes it.
+ * The GPS walk outside the app: distance, pace, steps and a running clock —
+ * on Android in the notification shade (swiped away, it comes right back),
+ * on iPhone on the lock screen and in the Dynamic Island. It goes when the
+ * walk ends. `state: null` removes it.
  */
 export function useWalkLive(state: WalkLiveState | null) {
   const last = useRef('');
   useEffect(() => {
-    if (!android) return;
+    if (!native) return;
     if (!state) {
       if (last.current) quiet(WorkoutLive.walkEnd());
       last.current = '';
@@ -94,7 +93,7 @@ export function useWalkLive(state: WalkLiveState | null) {
   }, [state]);
   useEffect(
     () => () => {
-      if (android) quiet(WorkoutLive.walkEnd());
+      if (native) quiet(WorkoutLive.walkEnd());
     },
     [],
   );

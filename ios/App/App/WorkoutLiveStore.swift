@@ -164,4 +164,37 @@ enum WorkoutLiveStore {
     static func cancelRestAlert() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [restNotificationId])
     }
+
+    // MARK: The GPS walk (its own Live Activity; the web app sends its numbers)
+
+    static func walkSync(_ s: [String: Any]) async {
+        #if canImport(ActivityKit)
+        guard #available(iOS 16.2, *) else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let clock = ms(s["clockFrom"]).map { Date(timeIntervalSince1970: $0 / 1000) }
+        let st = WalkLiveAttributes.ContentState(
+            phase: s["phase"] as? String ?? "ready",
+            paused: (s["paused"] as? Bool) ?? false,
+            clockFrom: clock,
+            distanceKm: s["distanceKm"] as? String ?? "0.00",
+            pace: s["pace"] as? String ?? "—",
+            steps: s["steps"] as? String
+        )
+        let shown = ActivityContent(state: st, staleDate: nil)
+        if let a = Activity<WalkLiveAttributes>.activities.first {
+            await a.update(shown)
+        } else {
+            _ = try? Activity.request(attributes: WalkLiveAttributes(title: "הליכה"), content: shown, pushType: nil)
+        }
+        #endif
+    }
+
+    static func walkEnd() async {
+        #if canImport(ActivityKit)
+        guard #available(iOS 16.2, *) else { return }
+        for a in Activity<WalkLiveAttributes>.activities {
+            await a.end(nil, dismissalPolicy: .immediate)
+        }
+        #endif
+    }
 }

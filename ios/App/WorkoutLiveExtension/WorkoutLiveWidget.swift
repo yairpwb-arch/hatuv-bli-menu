@@ -11,6 +11,7 @@ private let orange = Color(red: 1.0, green: 138 / 255, blue: 42 / 255)
 struct WorkoutLiveBundle: WidgetBundle {
     var body: some Widget {
         WorkoutLiveWidget()
+        WalkLiveWidget()
     }
 }
 
@@ -174,6 +175,107 @@ private struct LockScreenView: View {
             DetailLines(s: s, resting: resting)
                 .foregroundColor(.white)
             DoneButton(s: s)
+        }
+        .padding(16)
+    }
+}
+
+// MARK: - The GPS walk
+
+/// The walk clock, or "מושהה" / "מוכנים".
+private struct WalkClock: View {
+    let s: WalkLiveAttributes.ContentState
+    var body: some View {
+        if s.phase != "active" {
+            Text("מוכנים")
+        } else if s.paused || s.clockFrom == nil {
+            Text("מושהה")
+        } else {
+            Text(s.clockFrom!, style: .timer)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+struct WalkLiveWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: WalkLiveAttributes.self) { context in
+            WalkLockScreen(s: context.state)
+                .environment(\.layoutDirection, .rightToLeft)
+                .activityBackgroundTint(Color.black.opacity(0.85))
+                .activitySystemActionForegroundColor(orange)
+        } dynamicIsland: { context in
+            let s = context.state
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Image(systemName: "figure.walk")
+                        .foregroundColor(orange)
+                        .font(.title2)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    WalkClock(s: s)
+                        .font(.title3.monospacedDigit().bold())
+                        .frame(maxWidth: 80)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    Text("\(s.distanceKm) ק\"מ")
+                        .font(.headline.monospacedDigit())
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack {
+                        Text("קצב \(s.pace)")
+                        Spacer()
+                        if let steps = s.steps { Text("\(steps) צעדים") }
+                    }
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .environment(\.layoutDirection, .rightToLeft)
+                }
+            } compactLeading: {
+                Image(systemName: "figure.walk")
+                    .foregroundColor(orange)
+            } compactTrailing: {
+                Text(s.distanceKm)
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(orange)
+                    .frame(maxWidth: 44)
+            } minimal: {
+                Image(systemName: "figure.walk")
+                    .foregroundColor(orange)
+            }
+            .keylineTint(orange)
+        }
+    }
+}
+
+private struct WalkLockScreen: View {
+    let s: WalkLiveAttributes.ContentState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "figure.walk").foregroundColor(orange)
+                Text(s.phase == "active" ? (s.paused ? "ההליכה מושהית" : "הליכה") : "מוכנים להליכה")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(s.distanceKm) ק\"מ")
+                    .font(.title.monospacedDigit().bold())
+                    .foregroundColor(.white)
+                Spacer()
+                WalkClock(s: s)
+                    .font(.title2.monospacedDigit().bold())
+                    .foregroundColor(orange)
+                    .frame(maxWidth: 110)
+            }
+            HStack {
+                Text("קצב \(s.pace) לק\"מ")
+                Spacer()
+                if let steps = s.steps { Text("\(steps) צעדים") }
+            }
+            .font(.subheadline.monospacedDigit())
+            .foregroundColor(.secondary)
         }
         .padding(16)
     }

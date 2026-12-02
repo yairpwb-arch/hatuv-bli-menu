@@ -12,7 +12,7 @@ import Anthropic from 'npm:@anthropic-ai/sdk';
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { claudeUsage, logUsage, setting } from '../_shared/botkit.ts';
 import { TEST_GROUP_ID, alertPhones, sendAndLog } from '../_shared/wa.ts';
-import { loadPlan, makeRefs, planText } from './workouts.ts';
+import { loadPlan, makeRefs, planText, restFor } from './workouts.ts';
 
 type Row = Record<string, any>;
 
@@ -117,7 +117,8 @@ const SYSTEM = `אתה המאמן הבונה תוכניות אימון של "ח�
 - מתאימים לציוד ולמקום (בית / חדר כושר / בחוץ), לזמן שיש לו לאימון, לניסיון ולרמה שלו (מהשאלון: כמה מתח / שכיבות סמיכה / סקוואטים הוא מצליח).
 - כאבים או מצב רפואי בשאלון: לפי העקרונות (מה אסור ומה במקום), ולא נותנים תרגיל שמעמיס על האזור. כותבים את זה במפורש בהסבר למאמן.
 - פציעה חדשה, כאב חד או היריון: לא בונים אימון. מחזירים רק {"refer": "מה כתוב בשאלון או בבקשה ולמה מעבירים למאמן"}.
-- סטים, טווח חזרות ומנוחה ריאליים. תרגיל בזמן (פלאנק, חבל, קרדיו): is_duration=true וה"חזרות" הן שניות.
+- סטים וטווח חזרות ריאליים. תרגיל בזמן (פלאנק, חבל, קרדיו): is_duration=true וה"חזרות" הן שניות.
+- מנוחה בין סטים: 150 שניות (2:30) בכל תרגיל, ו-60 שניות בתרגילי בטן (שהשריר העיקרי שלהם הוא הבטן). בלי יוצא מן הכלל.
 - מאמץ: כל סט עובד מסתיים כשנשארו 1–3 חזרות "במיכל", בטכניקה טובה. לא עד כישלון, ולא קל מדי. גם למתחילים: טכניקה נכונה, ועדיין מאמץ אמיתי.
 - הערות לתרגיל (notes): קצרות, על ביצוע נכון ועל מאמץ. למשל "משקל שנשארות בו 1–3 חזרות במיכל", "יורדים לאט ודוחפים חזק", "עד שהחזה כמעט נוגע ברצפה". לעולם לא "משקל קל", "בלי להתאמץ", "בנחת" או "לא להעמיס". מותר לכתוב להקל רק בגלל פציעה או מצב רפואי מהשאלון, ואז כותבים במפורש למה.
 - שמות לימי האימון: קצרים ובעברית (למשל "אימון A · גוף מלא"). כשיש בקשה, השם משקף אותה (למשל "רגליים · בית").
@@ -135,7 +136,7 @@ JSON בלבד, בלי שום טקסט לפניו או אחריו:
   "rationale": "למאמן, 3–6 שורות: למה התוכנית הזו מתאימה למתאמן הזה, מה נלקח מהשאלון, ממה נזהרת",
   "days": [
     { "stage": "1" | "2" | "now", "name": "...", "replaces": "D2 או null", "exercises": [
-      { "ex": "L12", "sets": 3, "reps_min": 8, "reps_max": 12, "rest_seconds": 90, "is_duration": false, "notes": "דגש קצר או null" }
+      { "ex": "L12", "sets": 3, "reps_min": 8, "reps_max": 12, "rest_seconds": 150, "is_duration": false, "notes": "דגש קצר או null" }
     ] }
   ]
 }`;
@@ -248,7 +249,8 @@ export async function buildDraft(db: SupabaseClient, draftId: string): Promise<R
         sets: clamp(e.sets, 1, 10, 3),
         reps_min: lo,
         reps_max: Math.max(lo, clamp(e.reps_max, 1, 600, lo)),
-        rest_seconds: clamp(e.rest_seconds, 0, 600, 60),
+        // The coaches' rule, whatever the model wrote: 2:30, abs 1:00.
+        rest_seconds: restFor(x.muscle_groups),
         is_duration: !!e.is_duration,
         notes: e.notes ? String(e.notes).slice(0, 300) : null,
       }];

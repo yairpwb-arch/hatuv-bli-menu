@@ -50,3 +50,23 @@ public struct WorkoutSetDoneIntent: LiveActivityIntent {
         return .result()
     }
 }
+
+/// A GPS walk on the lock screen / in the Dynamic Island.
+@available(iOS 16.2, *)
+public struct WalkLiveAttributes: ActivityAttributes {
+    public struct ContentState: Codable, Hashable {
+        /// "ready" (before "התחל") or "active".
+        public var phase: String
+        public var paused: Bool
+        /// The walk clock's start (pauses taken out); nil while paused / not started.
+        public var clockFrom: Date?
+        /// "2.34"
+        public var distanceKm: String
+        /// "9:51" or "—"
+        public var pace: String
+        /// "3,120"
+        public var steps: String?
+    }
+
+    public var title: String
+}

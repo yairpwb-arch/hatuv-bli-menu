@@ -38,7 +38,7 @@ export interface LiveDone {
   at: number;
 }
 
-/** A GPS walk, for the notification shade (Android). */
+/** A GPS walk, for the notification shade (Android) and the lock screen (iPhone). */
 export interface WalkLiveState {
   /** Waiting for "התחל", or walking. */
   phase: 'ready' | 'active';
@@ -54,7 +54,7 @@ export interface WalkLiveState {
 }
 
 export interface WorkoutLivePlugin {
-  /** Android: the walk's notification (it replaces the location service's one and comes back if swiped away). */
+  /** The walk outside the app: Android's notification (replaces the location service's one, comes back if swiped away); iPhone's Live Activity. */
   walkSync(state: WalkLiveState): Promise<void>;
   walkEnd(): Promise<void>;
   /** Shows (or updates) the lock screen / Dynamic Island / notification. */
