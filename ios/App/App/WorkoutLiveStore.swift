@@ -123,9 +123,14 @@ enum WorkoutLiveStore {
         let (attrs, st) = content(s)
         // At the end of a rest the view switches back to the set (it's "stale" then).
         let shown = ActivityContent(state: st, staleDate: st.restEndsAt)
-        if let a = Activity<WorkoutLiveAttributes>.activities.first {
+        // Swiped away from the lock screen (iOS always allows that), it's "dismissed":
+        // updating it shows nothing, so a new one is started instead. iOS lets an app
+        // start one only while it's on screen, so it comes back at the next update
+        // with the app open, or as soon as the app is opened again.
+        if let a = Activity<WorkoutLiveAttributes>.activities.first(where: { $0.activityState == .active }) {
             await a.update(shown)
         } else {
+            for old in Activity<WorkoutLiveAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
             _ = try? Activity.request(attributes: attrs, content: shown, pushType: nil)
         }
         #endif
@@ -167,7 +172,17 @@ enum WorkoutLiveStore {
 
     // MARK: The GPS walk (its own Live Activity; the web app sends its numbers)
 
+    /// The walk's last numbers, to bring its Live Activity back when the app is opened.
+    private static var lastWalk: [String: Any]?
+
+    /// The app is back on screen: whatever was swiped away comes back.
+    static func restoreActivities() async {
+        if state() != nil { await refreshActivity() }
+        if let w = lastWalk { await walkSync(w) }
+    }
+
     static func walkSync(_ s: [String: Any]) async {
+        lastWalk = s
         #if canImport(ActivityKit)
         guard #available(iOS 16.2, *) else { return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -181,15 +196,17 @@ enum WorkoutLiveStore {
             steps: s["steps"] as? String
         )
         let shown = ActivityContent(state: st, staleDate: nil)
-        if let a = Activity<WalkLiveAttributes>.activities.first {
+        if let a = Activity<WalkLiveAttributes>.activities.first(where: { $0.activityState == .active }) {
             await a.update(shown)
         } else {
+            for old in Activity<WalkLiveAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
             _ = try? Activity.request(attributes: WalkLiveAttributes(title: "הליכה"), content: shown, pushType: nil)
         }
         #endif
     }
 
     static func walkEnd() async {
+        lastWalk = nil
         #if canImport(ActivityKit)
         guard #available(iOS 16.2, *) else { return }
         for a in Activity<WalkLiveAttributes>.activities {

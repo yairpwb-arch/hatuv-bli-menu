@@ -20,6 +20,12 @@ class MainViewController: CAPBridgeViewController {
             self, selector: #selector(checkNotBlank),
             name: UIApplication.didBecomeActiveNotification, object: nil
         )
+        // A workout / walk card swiped off the lock screen comes back when the app is opened.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            Task { await WorkoutLiveStore.restoreActivities() }
+        }
     }
 
     @objc private func checkNotBlank() {
