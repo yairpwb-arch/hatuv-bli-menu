@@ -252,8 +252,9 @@ export function BottomSheet({ open, onOpenChange, title, icon: Icon, description
           ) : (
             <DrawerPrimitive.Description className="sr-only">{typeof title === 'string' ? title : ''}</DrawerPrimitive.Description>
           )}
-          {/* Up and down only: nothing in a sheet should pan sideways. */}
-          <div className="-mx-5 mt-5 min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5">{children}</div>
+          {/* Up and down only: nothing in a sheet should pan sideways. The 6px of room
+              (taken back from the gap above) keeps a field's focus ring from being cut. */}
+          <div className="-mx-5 -mb-1.5 mt-3.5 min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 py-1.5">{children}</div>
         </DrawerPrimitive.Content>
       </DrawerPrimitive.Portal>
     </DrawerPrimitive.Root>

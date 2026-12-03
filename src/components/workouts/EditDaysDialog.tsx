@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { BottomSheet, SheetActions } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { WorkoutPlanDay } from '@/hooks/useWorkoutPlan';
@@ -174,15 +174,18 @@ export function EditDaysDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent dir="rtl" className="max-h-[85vh] max-w-sm overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>עריכת ימים</DialogTitle>
-          <DialogDescription>
-            באיזה יום בשבוע כל אימון וכל הליכה, ובאיזו שעה. לחיצה נוספת מבטלת.
-            {restDay ? ' אימון אחד ביום, עם יום מנוחה בין אימונים.' : ' אימון אחד ביום.'} הליכה אחת ביום.
-          </DialogDescription>
-        </DialogHeader>
+    <BottomSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="עריכת ימים"
+      description={
+        <>
+          באיזה יום בשבוע כל אימון וכל הליכה, ובאיזו שעה. לחיצה נוספת מבטלת.
+          {restDay ? ' אימון אחד ביום, עם יום מנוחה בין אימונים.' : ' אימון אחד ביום.'} הליכה אחת ביום.
+        </>
+      }
+    >
+      <div className="space-y-4">
 
         <section className="space-y-4">
           <h3 className="text-label font-semibold text-muted-foreground">אימונים</h3>
@@ -230,11 +233,13 @@ export function EditDaysDialog({
           </p>
         )}
 
-        <div className="grid grid-cols-2 gap-3 pt-2">
-          <Button onClick={save} disabled={saving || workoutClash || walkClash}>{saving ? 'שומר...' : 'שמירה'}</Button>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>ביטול</Button>
+        <div className="pt-2">
+          <SheetActions>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>ביטול</Button>
+            <Button onClick={save} disabled={saving || workoutClash || walkClash}>{saving ? 'שומר...' : 'שמירה'}</Button>
+          </SheetActions>
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </BottomSheet>
   );
 }

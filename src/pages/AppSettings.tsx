@@ -9,13 +9,8 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
-import { Card, PrimaryButton, SecondaryButton } from '@/components/ds';
+import { BottomSheet, Card, PrimaryButton, SecondaryButton, SheetActions } from '@/components/ds';
 import { useTheme } from '@/hooks/useTheme';
 import { useAuth } from '@/hooks/useAuth';
 import { Capacitor } from '@capacitor/core';
@@ -465,7 +460,7 @@ export default function AppSettings() {
   const statusText = (on: boolean | null) => (on == null ? '' : on ? 'מחובר' : 'לא מחובר');
 
   return (
-    <div className="min-h-screen px-4 pb-24 pt-4">
+    <div className="min-h-screen px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
       <header className="mb-card-gap flex items-center gap-1">
         <button
           type="button"
@@ -672,91 +667,84 @@ export default function AppSettings() {
       </div>
 
       {/* Account edit */}
-      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{editing === 'name' ? 'שם' : editing === 'email' ? 'אימייל' : 'סיסמה חדשה'}</DialogTitle>
-            {editing === 'email' && <DialogDescription>נשלח קישור אישור לכתובת החדשה. השינוי ייכנס לתוקף אחרי האישור.</DialogDescription>}
-            {editing === 'password' && <DialogDescription>לפחות 8 תווים.</DialogDescription>}
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            <Input
-              autoFocus
-              type={editing === 'password' ? 'password' : editing === 'email' ? 'email' : 'text'}
-              dir={editing === 'name' ? 'rtl' : 'ltr'}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              className="h-12"
-            />
-            <PrimaryButton onClick={saveAccount} disabled={!draftValid || isSaving}>{isSaving ? 'שומר...' : 'שמירה'}</PrimaryButton>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <BottomSheet
+        open={!!editing}
+        onOpenChange={(o) => !o && setEditing(null)}
+        title={editing === 'name' ? 'שם' : editing === 'email' ? 'אימייל' : 'סיסמה חדשה'}
+        description={
+          editing === 'email' ? 'נשלח קישור אישור לכתובת החדשה. השינוי ייכנס לתוקף אחרי האישור.' : editing === 'password' ? 'לפחות 8 תווים.' : undefined
+        }
+      >
+        <div className="space-y-4">
+          <Input
+            autoFocus
+            type={editing === 'password' ? 'password' : editing === 'email' ? 'email' : 'text'}
+            dir={editing === 'name' ? 'rtl' : 'ltr'}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            className="h-12"
+          />
+          <PrimaryButton onClick={saveAccount} disabled={!draftValid || isSaving}>{isSaving ? 'שומר...' : 'שמירה'}</PrimaryButton>
+        </div>
+      </BottomSheet>
 
       {/* Sign out */}
-      <AlertDialog open={confirmSignOut} onOpenChange={setConfirmSignOut}>
-        <AlertDialogContent className="max-w-sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>להתנתק?</AlertDialogTitle>
-            <AlertDialogDescription>הנתונים שלך שמורים. אפשר להתחבר שוב בכל רגע.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>ביטול</AlertDialogCancel>
-            <AlertDialogAction onClick={doSignOut} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">התנתק</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <BottomSheet
+        open={confirmSignOut}
+        onOpenChange={setConfirmSignOut}
+        title="להתנתק?"
+        icon={LogOut}
+        tone="danger"
+        description="הנתונים שלך שמורים. אפשר להתחבר שוב בכל רגע."
+      >
+        <SheetActions>
+          <Button variant="secondary" onClick={() => setConfirmSignOut(false)}>ביטול</Button>
+          <Button variant="destructive" onClick={doSignOut}>התנתק</Button>
+        </SheetActions>
+      </BottomSheet>
 
       {/* Delete account — step 1: what gets deleted */}
-      <AlertDialog open={deleteStep === 1} onOpenChange={(o) => !o && setDeleteStep(0)}>
-        <AlertDialogContent className="max-w-sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-destructive">מחיקת חשבון</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-right">
-                <p>המחיקה סופית ולא ניתן לשחזר. יימחקו:</p>
-                <ul className="list-disc space-y-1 pr-5">
-                  <li>הפרופיל, השקילות והמדידות</li>
-                  <li>התמונות שהעלית</li>
-                  <li>ההרגלים, הצעדים, האימונים והיומן</li>
-                  <li>תשובות השאלונים וההתקדמות בתכנים</li>
-                </ul>
-                <button type="button" onClick={() => navigate('/account-deletion')} className="min-h-[44px] text-primary-soft underline-offset-4 hover:underline">
-                  מדיניות מחיקת חשבון
-                </button>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>ביטול</AlertDialogCancel>
-            <Button variant="destructive" onClick={() => setDeleteStep(2)}>המשך</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <BottomSheet open={deleteStep === 1} onOpenChange={(o) => !o && setDeleteStep(0)} title="מחיקת חשבון" icon={Trash2} tone="danger">
+        <div className="mb-5 space-y-2 text-body text-muted-foreground">
+          <p>המחיקה סופית ולא ניתן לשחזר. יימחקו:</p>
+          <ul className="list-disc space-y-1 pr-5">
+            <li>הפרופיל, השקילות והמדידות</li>
+            <li>התמונות שהעלית</li>
+            <li>ההרגלים, הצעדים, האימונים והיומן</li>
+            <li>תשובות השאלונים וההתקדמות בתכנים</li>
+          </ul>
+          <button type="button" onClick={() => navigate('/account-deletion')} className="min-h-[44px] text-primary-soft underline-offset-4 hover:underline">
+            מדיניות מחיקת חשבון
+          </button>
+        </div>
+        <SheetActions>
+          <Button variant="secondary" onClick={() => setDeleteStep(0)}>ביטול</Button>
+          <Button variant="destructive" onClick={() => setDeleteStep(2)}>המשך</Button>
+        </SheetActions>
+      </BottomSheet>
 
       {/* Delete account — step 2: type to confirm */}
-      <Dialog open={deleteStep === 2} onOpenChange={(open) => { if (!open) { setDeleteStep(0); setDeleteConfirmText(''); } }}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="text-destructive">אישור אחרון</DialogTitle>
-            <DialogDescription>כדי למחוק, הקלידו <strong>מחק</strong>.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            <Input placeholder="מחק" value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} className="h-12" />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setDeleteStep(0); setDeleteConfirmText(''); }}>ביטול</Button>
-            <Button
-              variant="destructive"
-              disabled={deleteConfirmText !== 'מחק' || isDeleting}
-              onClick={handleDeleteAccount}
-            >
-              {isDeleting && <Loader2 className="h-4 w-4 animate-spin" />}
-              מחיקה לצמיתות
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BottomSheet
+        open={deleteStep === 2}
+        onOpenChange={(open) => { if (!open) { setDeleteStep(0); setDeleteConfirmText(''); } }}
+        title="אישור אחרון"
+        icon={Trash2}
+        tone="danger"
+        description={<>כדי למחוק, הקלידו <strong>מחק</strong>.</>}
+      >
+        <Input placeholder="מחק" value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} className="mb-5 h-12" />
+        <SheetActions>
+          <Button variant="secondary" onClick={() => { setDeleteStep(0); setDeleteConfirmText(''); }}>ביטול</Button>
+          <Button
+            variant="destructive"
+            disabled={deleteConfirmText !== 'מחק' || isDeleting}
+            onClick={handleDeleteAccount}
+          >
+            {isDeleting && <Loader2 className="h-4 w-4 animate-spin" />}
+            מחיקה לצמיתות
+          </Button>
+        </SheetActions>
+      </BottomSheet>
     </div>
   );
 }

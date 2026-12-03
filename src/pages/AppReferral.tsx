@@ -119,7 +119,7 @@ export default function AppReferral() {
   const joined = (referrals ?? []).filter((r) => r.status === 'converted').length;
 
   return (
-    <div className="min-h-screen space-y-card-gap px-4 pb-24 pt-4">
+    <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
       <header className="flex items-center gap-1">
         <button
           type="button"

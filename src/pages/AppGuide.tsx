@@ -158,7 +158,7 @@ export default function AppGuide() {
   const open = fromCalendar ? guide?.dateUnlocked : guide?.isUnlocked;
   if (!guide || pages.length === 0 || !open) {
     return (
-      <div className="px-4 pb-24 pt-4" dir="rtl">
+      <div className="px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4" dir="rtl">
         <button type="button" onClick={close} aria-label="חזרה" className="-mr-2 inline-flex h-11 w-11 items-center justify-center text-foreground">
           <ArrowRight className="h-6 w-6" strokeWidth={2} />
         </button>

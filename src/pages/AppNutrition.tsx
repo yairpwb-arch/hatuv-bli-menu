@@ -213,7 +213,7 @@ export default function AppNutrition() {
   const isSubmitDisabled = (!mealInput.trim() && !selectedImage) || isAnalyzing || isUploading;
 
   return (
-    <div className="min-h-screen pb-24 pt-6 px-4 space-y-6 bg-background">
+    <div className="min-h-screen pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-6 px-4 space-y-6 bg-background">
       {/* Header */}
       <div className="animate-slide-up">
         <h2 className="text-screen-title text-foreground">יומן תזונה</h2>

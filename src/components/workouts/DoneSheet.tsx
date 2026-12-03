@@ -1,14 +1,9 @@
 import { useState } from 'react';
 import { format } from 'date-fns';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { BottomSheet, SheetActions } from '@/components/ds';
 import { UNDO_DAYS, type SessionExercise } from '@/lib/activityMarks';
 import { minutesLabel } from '@/lib/hebrewTime';
-import { cn } from '@/lib/utils';
 import { WEEKDAY_SHORT } from './WeekCards';
 
 export interface DoneDetails {
@@ -107,27 +102,21 @@ export function DoneSheet({
       </BottomSheet>
 
       {/* A workout with logged sets: those sets go too, so ask first */}
-      <AlertDialog open={confirm} onOpenChange={(o) => !o && setConfirm(false)}>
-        <AlertDialogContent dir="rtl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>לבטל את הסימון?</AlertDialogTitle>
-            <AlertDialogDescription>הסטים שתיעדת באימון הזה יימחקו מההיסטוריה. לבטל?</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>השאר</AlertDialogCancel>
-            <AlertDialogAction
-              className={cn(buttonVariants({ variant: 'destructive' }))}
-              disabled={busy}
-              onClick={(e) => {
-                e.preventDefault();
-                undo();
-              }}
-            >
-              בטל סימון
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <BottomSheet
+        open={confirm}
+        onOpenChange={(o) => !o && setConfirm(false)}
+        top
+        tone="danger"
+        title="לבטל את הסימון?"
+        description="הסטים שתיעדת באימון הזה יימחקו מההיסטוריה."
+      >
+        <SheetActions>
+          <Button variant="secondary" onClick={() => setConfirm(false)}>השאר</Button>
+          <Button variant="destructive" disabled={busy} onClick={() => undo()}>
+            בטל סימון
+          </Button>
+        </SheetActions>
+      </BottomSheet>
     </>
   );
 }

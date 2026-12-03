@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -18,7 +17,7 @@ import { useStepGoal } from '@/hooks/useStepGoal';
 import { Capacitor } from '@capacitor/core';
 import { format } from 'date-fns';
 import { successHaptic } from '@/lib/native';
-import { Card, Pill } from '@/components/ds';
+import { BottomSheet, Card, Pill, SheetActions } from '@/components/ds';
 import { HabitTable } from '@/components/home/HabitTable';
 import WeeklySurveyModal from '@/components/WeeklySurveyModal';
 import { NightScreen } from '@/components/home/NightScreen';
@@ -304,12 +303,8 @@ export default function AppHome() {
           <Button size="sm" onClick={() => setIsWeightDialogOpen(true)}>עדכון משקל</Button>
         </Card>
       )}
-      <Dialog open={isWeightDialogOpen} onOpenChange={setIsWeightDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>עדכון משקל שבועי</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 pt-4">
+      <BottomSheet open={isWeightDialogOpen} onOpenChange={setIsWeightDialogOpen} title="עדכון משקל שבועי">
+          <div className="mb-5 space-y-4">
             <div className="space-y-2">
               <Label htmlFor="weight">משקל בק"ג</Label>
               <Input
@@ -323,12 +318,11 @@ export default function AppHome() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <SheetActions>
+            <Button variant="secondary" onClick={() => setIsWeightDialogOpen(false)}>ביטול</Button>
             <Button onClick={handleWeightSubmit}>שמירה</Button>
-            <Button variant="outline" onClick={() => setIsWeightDialogOpen(false)}>ביטול</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </SheetActions>
+      </BottomSheet>
 
       {/* 4. Today's agenda — the last card on the screen */}
       {user && <TodayAgenda userId={user.id} onChanged={refetchStreak} />}

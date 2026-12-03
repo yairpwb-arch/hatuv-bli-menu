@@ -85,7 +85,7 @@ export default function AppGuides() {
   };
 
   return (
-    <div className="min-h-screen px-4 pb-24 pt-2" dir="rtl">
+    <div className="min-h-screen px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-2" dir="rtl">
       <button
         type="button"
         onClick={() => navigate(-1)}

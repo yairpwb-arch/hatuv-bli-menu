@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
@@ -17,7 +16,7 @@ import { useStepCounter } from '@/hooks/useStepCounter';
 import { useStreak } from '@/hooks/useStreak';
 import { successHaptic } from '@/lib/native';
 import { useStepGoal } from '@/hooks/useStepGoal';
-import { Pill, StatTile } from '@/components/ds';
+import { BottomSheet, Pill, SheetActions, StatTile } from '@/components/ds';
 import { WeightHeroCard } from '@/components/progress/WeightHeroCard';
 import { WeightTrendCard } from '@/components/progress/WeightTrendCard';
 import { StepsCard } from '@/components/progress/StepsCard';
@@ -209,7 +208,7 @@ export default function AppProgress() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen pb-24 pt-4 px-4 space-y-card-gap">
+      <div className="min-h-screen pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4 px-4 space-y-card-gap">
         <Skeleton className="h-12 w-56 rounded-2xl" />
         <Skeleton className="h-72 rounded-3xl" />
         <div className="grid grid-cols-3 gap-3">
@@ -229,7 +228,7 @@ export default function AppProgress() {
   ];
 
   return (
-    <div className="min-h-screen pb-24 pt-4 px-4 space-y-card-gap">
+    <div className="min-h-screen pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4 px-4 space-y-card-gap">
       {/* Header */}
       <header className="flex items-start justify-between gap-3">
         <div>
@@ -288,12 +287,8 @@ export default function AppProgress() {
       {user && <MeasurementsCard userId={user.id} />}
 
       {/* Weight entry */}
-      <Dialog open={isWeightModalOpen} onOpenChange={setIsWeightModalOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>שקילה של השבוע</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 pt-4">
+      <BottomSheet open={isWeightModalOpen} onOpenChange={setIsWeightModalOpen} title="שקילה של השבוע">
+          <div className="mb-5 space-y-4">
             <div className="space-y-2">
               <Label>משקל (ק"ג)</Label>
               <Input
@@ -307,22 +302,17 @@ export default function AppProgress() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <SheetActions>
+            <Button variant="secondary" onClick={() => setIsWeightModalOpen(false)}>ביטול</Button>
             <Button onClick={handleAddWeight} disabled={isSubmitting || !newWeight}>
               {isSubmitting ? 'שומר...' : 'שמור שקילה'}
             </Button>
-            <Button variant="outline" onClick={() => setIsWeightModalOpen(false)}>ביטול</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </SheetActions>
+      </BottomSheet>
 
       {/* All weigh-ins, with delete */}
-      <Dialog open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>כל השקילות ({weights.length})</DialogTitle>
-          </DialogHeader>
-          <div className="max-h-[60vh] overflow-y-auto space-y-1.5 pt-2">
+      <BottomSheet open={isHistoryOpen} onOpenChange={setIsHistoryOpen} title={`כל השקילות (${weights.length})`}>
+          <div className="space-y-1.5">
             {[...weights].reverse().map((w) => (
               <div key={w.id} className="flex items-center justify-between rounded-xl bg-muted/40 pr-3 text-sm">
                 <span className="text-muted-foreground tabular-nums">
@@ -347,8 +337,7 @@ export default function AppProgress() {
               </div>
             ))}
           </div>
-        </DialogContent>
-      </Dialog>
+      </BottomSheet>
     </div>
   );
 }

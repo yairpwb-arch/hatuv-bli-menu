@@ -26,7 +26,7 @@ export default function AccountStatus() {
   const fmt = (d: Date) => format(d, 'd בMMMM yyyy', { locale: he });
 
   return (
-    <div className="min-h-screen bg-background px-4 pt-4 pb-20" dir="rtl">
+    <div className="min-h-screen bg-background px-4 pt-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)]" dir="rtl">
       {/* Header */}
       <div className="flex items-center gap-2 mb-6">
         <Button

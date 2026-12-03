@@ -5,9 +5,8 @@ import { toast } from 'sonner';
 import { BookText, Check, FileText, Lock, Play, ShoppingCart, Star } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Card, PrimaryButton } from '@/components/ds';
+import { BottomSheet, Card, PrimaryButton } from '@/components/ds';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { successHaptic, selectionHaptic } from '@/lib/native';
@@ -45,6 +44,19 @@ function openLink(item: ContentItem): boolean {
   return true;
 }
 
+/** A video's chapters and shape, from program_content.body: {"portrait": true, "chapters": [{"at": 34, "label": "דף הבית"}]}. */
+function videoExtras(body: unknown): { portrait: boolean; chapters: { at: number; label: string }[] } {
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? (body as { portrait?: unknown; chapters?: unknown }) : {};
+  const chapters = Array.isArray(b.chapters)
+    ? (b.chapters as { at?: unknown; label?: unknown }[])
+        .filter((c) => typeof c?.at === 'number' && typeof c?.label === 'string')
+        .map((c) => ({ at: c.at as number, label: c.label as string }))
+    : [];
+  return { portrait: b.portrait === true, chapters };
+}
+
+const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
 /** "מפה" / "רשימה" — a text switch next to the page title. */
 function ViewToggle({ view, onChange }: { view: ContentView; onChange: (v: ContentView) => void }) {
   return (
@@ -78,6 +90,9 @@ export default function AppContent() {
   const [partMetas, setPartMetas] = useState<PartMeta[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedContent, setSelectedContent] = useState<ContentItem | null>(null);
+  // A chapter tapped in the open video (cleared when another item opens).
+  const [seek, setSeek] = useState<{ at: number; n: number } | null>(null);
+  useEffect(() => setSeek(null), [selectedContent?.id]);
   const [snacksBookLink, setSnacksBookLink] = useState('');
   const { view, ready: viewReady, choose } = useContentView(user?.id);
   const [cardsFilter, setCardsFilter] = useState<CardsFilter>('all');
@@ -257,7 +272,7 @@ export default function AppContent() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen space-y-card-gap px-4 pb-24 pt-4">
+      <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
         <Skeleton className="h-8 w-40 rounded-inner" />
         <Skeleton className="h-24 rounded-card" />
         <Skeleton className="h-12 rounded-inner" />
@@ -269,7 +284,7 @@ export default function AppContent() {
 
   if (allContent.length === 0) {
     return (
-      <div className="min-h-screen px-4 pb-24 pt-4">
+      <div className="min-h-screen px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
         <h1 className="text-screen-title">תכנים</h1>
         <p className="mt-6 text-center text-body text-muted-foreground">התכנים של התוכנית יופיעו כאן</p>
       </div>
@@ -420,38 +435,63 @@ export default function AppContent() {
       </div>
 
       {/* ── Content details ── */}
-      <Dialog open={!!selectedContent} onOpenChange={() => setSelectedContent(null)}>
-        <DialogContent dir="rtl" className="max-h-[92vh] max-w-lg overflow-y-auto p-0">
-          {selectedContent && (
-            <div className="space-y-4 p-6 pt-10">
-              <div>
+      <BottomSheet open={!!selectedContent} onOpenChange={(o) => !o && setSelectedContent(null)} title={selectedContent?.title ?? ''}>
+        {selectedContent && (() => {
+          const extras = videoExtras(selectedContent.body);
+          const vid = bunnyId(selectedContent.video_url);
+          return (
+            <div className="space-y-4">
+              <div className="-mt-3 flex flex-wrap items-center gap-2">
                 <p className="text-label font-semibold text-muted-foreground">{metaLine(selectedContent)}</p>
-                <h2 className="text-card-title leading-snug">{selectedContent.title}</h2>
                 {selectedContent.is_bonus && (
-                  <Badge variant="outline" className="mt-1 border-primary/30 bg-primary-tint text-primary-soft">
+                  <Badge variant="outline" className="border-primary/30 bg-primary-tint text-primary-soft">
                     <Star className="ml-1 h-3 w-3" />
                     בונוס
                   </Badge>
                 )}
               </div>
-              {bunnyId(selectedContent.video_url) && user && (
+              {vid && user && (
                 <BunnyEmbed
-                  videoId={bunnyId(selectedContent.video_url)!}
+                  videoId={vid}
                   userId={user.id}
                   title={selectedContent.title}
-                  className="rounded-lg"
+                  portrait={extras.portrait}
+                  seek={seek ?? undefined}
+                  className={extras.portrait ? 'rounded-inner' : 'rounded-lg'}
                   onEnded={() => {
-                    // Watched to the end: marked "נצפה" (completed) automatically, the window stays open.
+                    // Watched to the end: marked "נצפה" (completed) automatically, the sheet stays open.
                     if (!selectedContent.isCompleted) toggleCompletion(selectedContent.id, false, true);
                   }}
                 />
+              )}
+              {/* Chapters: a tap jumps the video to that part */}
+              {vid && extras.chapters.length > 0 && (
+                <div>
+                  <p className="mb-2 text-label font-semibold text-muted-foreground">קפיצה לחלק בסרטון</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {extras.chapters.map((c, i) => (
+                      <button
+                        key={`${c.at}-${i}`}
+                        type="button"
+                        onClick={() => {
+                          selectionHaptic();
+                          setSeek((x) => ({ at: c.at, n: (x?.n ?? 0) + 1 }));
+                        }}
+                        className="flex min-h-[48px] items-center justify-between gap-2 rounded-inner border border-border bg-card-inner px-3 text-right text-label font-semibold active:bg-primary-tint"
+                      >
+                        <span className="min-w-0 truncate">{c.label}</span>
+                        <span dir="ltr" className="shrink-0 tabular-nums text-muted-foreground">{clock(c.at)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
               {selectedContent.description && (
                 <p className="text-body leading-relaxed text-muted-foreground">{selectedContent.description}</p>
               )}
               {/* Two actions side by side: open it, and mark it done */}
-              <div className="grid grid-cols-2 gap-3">
-                {!bunnyId(selectedContent.video_url) && (selectedContent.video_url || selectedContent.resource_link) ? (
+              <div className="grid grid-cols-2 gap-3 [&>*]:h-[52px]">
+                {!vid && (selectedContent.video_url || selectedContent.resource_link) ? (
                   <VideoLauncher
                     url={(selectedContent.video_url || selectedContent.resource_link)!}
                     isVideo={!!selectedContent.video_url}
@@ -459,10 +499,10 @@ export default function AppContent() {
                     className="h-12 text-[15px]"
                   />
                 ) : (
-                  <Button variant="outline" onClick={() => setSelectedContent(null)}>סגירה</Button>
+                  <Button variant="secondary" onClick={() => setSelectedContent(null)}>סגירה</Button>
                 )}
                 <Button
-                  variant={selectedContent.isCompleted || (!bunnyId(selectedContent.video_url) && (selectedContent.video_url || selectedContent.resource_link)) ? 'outline' : 'default'}
+                  variant={selectedContent.isCompleted || (!vid && (selectedContent.video_url || selectedContent.resource_link)) ? 'secondary' : 'default'}
                   onClick={() => toggleCompletion(selectedContent.id, selectedContent.isCompleted)}
                 >
                   <Check strokeWidth={2} />
@@ -470,9 +510,9 @@ export default function AppContent() {
                 </Button>
               </div>
             </div>
-          )}
-        </DialogContent>
-      </Dialog>
+          );
+        })()}
+      </BottomSheet>
     </div>
   );
 }

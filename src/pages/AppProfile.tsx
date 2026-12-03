@@ -171,7 +171,7 @@ export default function AppProfile() {
 
   if (isLoading || !profile) {
     return (
-      <div className="min-h-screen space-y-card-gap px-4 pb-24 pt-4">
+      <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
         <Skeleton className="h-44 rounded-card" />
         <Skeleton className="h-36 rounded-card" />
         <div className="grid grid-cols-3 gap-3">
@@ -187,7 +187,7 @@ export default function AppProfile() {
   const age = ageOf(profile);
 
   return (
-    <div className="min-h-screen space-y-card-gap px-4 pb-24 pt-4">
+    <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
       {/* Who I am */}
       <Card className="flex flex-col items-center gap-3 text-center">
         <div className="relative">

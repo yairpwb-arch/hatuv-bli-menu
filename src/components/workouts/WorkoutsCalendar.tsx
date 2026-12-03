@@ -5,8 +5,7 @@ import {
 import { he } from 'date-fns/locale';
 import { Check, ChevronLeft, ChevronRight, Dumbbell, Footprints, Plus, Watch } from 'lucide-react';
 import { toast } from 'sonner';
-import { Card, SecondaryButton } from '@/components/ds';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { BottomSheet, Card, SecondaryButton } from '@/components/ds';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CalEvent, useCalendar } from '@/hooks/useCalendar';
 import { KIND_LABELS, WatchWorkout } from '@/lib/watchWorkouts';
@@ -147,12 +146,8 @@ export function WorkoutsCalendar({ userId, planDays, watchWorkouts }: WorkoutsCa
         </SecondaryButton>
       </Card>
 
-      <Dialog open={isPicking} onOpenChange={setIsPicking}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>מה מוסיפים ל-{format(selected, 'd/M')}?</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2 pt-2">
+      <BottomSheet open={isPicking} onOpenChange={setIsPicking} title={`מה מוסיפים ל-${format(selected, 'd/M')}?`}>
+          <div className="space-y-2">
             {planDays.map((p) => (
               <button
                 key={p.id}
@@ -173,8 +168,7 @@ export function WorkoutsCalendar({ userId, planDays, watchWorkouts }: WorkoutsCa
               הליכה
             </button>
           </div>
-        </DialogContent>
-      </Dialog>
+      </BottomSheet>
     </div>
   );
 }

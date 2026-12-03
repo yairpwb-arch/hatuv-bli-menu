@@ -287,7 +287,7 @@ export default function AppTracker() {
 
   if (isLoadingHabits || isLoadingExtras) {
     return (
-      <div className="min-h-screen pb-20 pt-4 px-4 space-y-4">
+      <div className="min-h-screen pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4 px-4 space-y-4">
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-20 w-full" />
         <Skeleton className="h-64 w-full" />
@@ -296,7 +296,7 @@ export default function AppTracker() {
   }
 
   return (
-    <div className="min-h-screen pb-20 pt-4 px-4 space-y-5">
+    <div className="min-h-screen pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4 px-4 space-y-5">
       {/* Header */}
       <div className="animate-fade-in">
         <h2 className="text-screen-title text-foreground">מעקב יומי</h2>

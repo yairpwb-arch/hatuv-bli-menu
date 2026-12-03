@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { he } from 'date-fns/locale';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { BottomSheet } from '@/components/ds';
 import { Skeleton } from '@/components/ui/skeleton';
 import { supabase } from '@/integrations/supabase/client';
 import { minutesLabel } from '@/lib/hebrewTime';
@@ -49,14 +49,12 @@ export function SessionSummaryDialog({ sessionId, onClose }: { sessionId: string
   const volume = (logs ?? []).reduce((s, l) => s + (Number(l.weight_kg) || 0) * (l.reps ?? 0), 0);
 
   return (
-    <Dialog open={!!sessionId} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent dir="rtl" className="max-h-[85vh] max-w-sm overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{session?.workout_plan_days?.name ?? 'סיכום אימון'}</DialogTitle>
-          <DialogDescription>
-            {session ? format(new Date(session.completed_at), 'EEEE, d בMMMM · HH:mm', { locale: he }) : ' '}
-          </DialogDescription>
-        </DialogHeader>
+    <BottomSheet
+      open={!!sessionId}
+      onOpenChange={(o) => !o && onClose()}
+      title={session?.workout_plan_days?.name ?? 'סיכום אימון'}
+      description={session ? format(new Date(session.completed_at), 'EEEE, d בMMMM · HH:mm', { locale: he }) : undefined}
+    >
 
         {!session || !logs ? (
           <div className="space-y-2">
@@ -98,7 +96,6 @@ export function SessionSummaryDialog({ sessionId, onClose }: { sessionId: string
             )}
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+    </BottomSheet>
   );
 }

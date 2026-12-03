@@ -207,7 +207,7 @@ export default function AppCalendar() {
   };
 
   return (
-    <div className="min-h-screen space-y-card-gap px-4 pb-24">
+    <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)]">
       {/* Fixed part: title, week/month switch and navigation. Opaque, so the
           days never show through; only what's below it scrolls. */}
       <div

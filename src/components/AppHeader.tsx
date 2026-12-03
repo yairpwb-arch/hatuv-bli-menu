@@ -7,10 +7,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { BottomSheet, SheetActions } from '@/components/ds';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuth } from '@/hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
@@ -106,20 +104,19 @@ export function AppHeader() {
         </DropdownMenu>
       </div>
 
-      <AlertDialog open={confirmSignOut} onOpenChange={setConfirmSignOut}>
-        <AlertDialogContent className="max-w-sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>להתנתק?</AlertDialogTitle>
-            <AlertDialogDescription>הנתונים שלך שמורים. אפשר להתחבר שוב בכל רגע.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>ביטול</AlertDialogCancel>
-            <AlertDialogAction onClick={handleSignOut} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              התנתק
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <BottomSheet
+        open={confirmSignOut}
+        onOpenChange={setConfirmSignOut}
+        title="להתנתק?"
+        icon={LogOut}
+        tone="danger"
+        description="הנתונים שלך שמורים. אפשר להתחבר שוב בכל רגע."
+      >
+        <SheetActions>
+          <Button variant="secondary" onClick={() => setConfirmSignOut(false)}>ביטול</Button>
+          <Button variant="destructive" onClick={handleSignOut}>התנתק</Button>
+        </SheetActions>
+      </BottomSheet>
     </header>
   );
 }

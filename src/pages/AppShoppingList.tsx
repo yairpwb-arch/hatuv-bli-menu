@@ -5,9 +5,8 @@ import { Preferences } from '@capacitor/preferences';
 import { ArrowRight, Check, Lock, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Card, EmptyState, SheetActions } from '@/components/ds';
+import { BottomSheet, Card, EmptyState, SheetActions } from '@/components/ds';
 import { Illustration } from '@/components/illustrations/Illustration';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
@@ -122,7 +121,7 @@ export default function AppShoppingList() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4 px-4 pb-24 pt-4" dir="rtl">
+      <div className="space-y-4 px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4" dir="rtl">
         <Skeleton className="h-10 w-1/2" />
         <Skeleton className="h-64 rounded-card" />
       </div>
@@ -131,7 +130,7 @@ export default function AppShoppingList() {
 
   if (!list || !row?.isUnlocked) {
     return (
-      <div className="px-4 pb-24 pt-4" dir="rtl">
+      <div className="px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4" dir="rtl">
         {back}
         <EmptyState
           icon={Lock}
@@ -199,9 +198,7 @@ export default function AppShoppingList() {
         </Button>
       </div>
 
-      <Dialog open={confirmClear} onOpenChange={setConfirmClear}>
-        <DialogContent dir="rtl" className="max-w-sm">
-          <DialogTitle className="text-card-title">לנקות את כל הסימונים?</DialogTitle>
+      <BottomSheet open={confirmClear} onOpenChange={setConfirmClear} title="לנקות את כל הסימונים?">
           <SheetActions>
             <Button
               variant="outline"
@@ -214,8 +211,7 @@ export default function AppShoppingList() {
             </Button>
             <Button onClick={() => setConfirmClear(false)}>השאר</Button>
           </SheetActions>
-        </DialogContent>
-      </Dialog>
+      </BottomSheet>
     </div>
   );
 }

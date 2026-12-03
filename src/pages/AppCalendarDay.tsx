@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { addDays, format, isToday } from 'date-fns';
 import { he } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight, Dumbbell, Footprints, Lock, Moon, Plus, Utensils } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Footprints, Lock, Moon, Plus, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
-import { BottomSheet, PrimaryButton } from '@/components/ds';
+import { BottomSheet, PrimaryButton, SecondaryButton } from '@/components/ds';
+import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EventEditor } from '@/components/calendar/EventEditor';
@@ -211,11 +212,13 @@ export default function AppCalendarDay() {
     return () => cancelAnimationFrame(raf);
   }, [drag !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A tap opens the event in a sheet (like Google Calendar): what, when, and change it there.
+  const [detail, setDetail] = useState<{ event: CalEvent; locked: boolean } | null>(null);
+  const [detailTime, setDetailTime] = useState('');
   const tap = (e: CalEvent) => {
-    if (e.source === 'custom') setEditor({ open: true, event: e });
-    // A meal opens the meals guide on that meal's page.
-    else if (e.source === 'habit' && e.type === 'meal') navigate(`/app/guides/meals?meal=${encodeURIComponent(e.title)}`);
-    else if (e.explanation) toast(e.title, { description: e.explanation });
+    setDetailTime(hhmm(e.start));
+    setMoveScope('date');
+    setDetail({ event: e, locked: false });
   };
 
   /** Rules: inside wake-up → bedtime; a meal inside the eating window. */
@@ -266,12 +269,12 @@ export default function AppCalendarDay() {
     return days.length ? days : [day.getDay()];
   };
 
-  const commit = async () => {
-    if (!pending || !user) return;
-    const ev = pending.event;
+  const commit = async (move = pending) => {
+    if (!move || !user) return;
+    const ev = move.event;
     const base = {
       item_key: ev.itemKey!,
-      start_time: hhmm(pending.start),
+      start_time: hhmm(move.start),
       duration_min: ev.end ? Math.round((ev.end.getTime() - ev.start.getTime()) / MIN) : null,
     };
     const items =
@@ -288,11 +291,36 @@ export default function AppCalendarDay() {
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const goDay = (n: number) => navigate(`/app/calendar/day/${format(addDays(day, n), 'yyyy-MM-dd')}`, { replace: true });
 
-  const lockedTap = (e: CalEvent) =>
-    toast(e.title, {
-      description: 'השעה הזו נקבעת לפי שעות השינה שלך. אפשר לשנות בהגדרות',
-      action: { label: 'להגדרות', onClick: () => navigate('/app/settings') },
-    });
+  const lockedTap = (e: CalEvent) => setDetail({ event: e, locked: true });
+
+  /** The time typed in the sheet, on the event's own day (after midnight → the next date). */
+  const detailStart = (e: CalEvent) => {
+    const [h, m] = detailTime.split(':').map(Number);
+    if (Number.isNaN(h) || Number.isNaN(m)) return null;
+    const d = new Date(e.start);
+    d.setHours(h, m, 0, 0);
+    if (d < axisStart) d.setDate(d.getDate() + 1);
+    if (d.getTime() - axisStart.getTime() >= 24 * 60 * MIN) d.setDate(d.getDate() - 1);
+    return d;
+  };
+
+  const saveDetail = async () => {
+    const e = detail?.event;
+    if (!e) return;
+    const start = detailStart(e);
+    if (!start) return;
+    if (start.getTime() === e.start.getTime() && moveScope === 'date') {
+      setDetail(null);
+      return;
+    }
+    const problem = fits(e, start);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    setDetail(null);
+    await commit({ event: e, start });
+  };
 
   // ── Two fingers: zoom the hours in and out, keeping the time under the fingers in place ──
   const axisRef = useRef<HTMLDivElement>(null);
@@ -339,6 +367,44 @@ export default function AppCalendarDay() {
   // Rows and labels thin out when zoomed far out.
   const rowMin = px >= 1 ? 30 : 60;
   const labelEvery = px >= 0.8 ? 60 : 120;
+
+  /** Today only / every <weekday> / all its days — for moving a recurring item. */
+  const scopeChoice = (ev: CalEvent) => (
+    <>
+          <div role="radiogroup" aria-label="מתי" className="mb-5 divide-y divide-border rounded-inner bg-card-inner">
+            {([
+              { v: 'date', label: `רק היום (יום ${WEEKDAY_NAME[day.getDay()]} ${format(day, 'd/M')})` },
+              { v: 'weekday', label: `כל יום ${WEEKDAY_NAME[day.getDay()]}` },
+              {
+                v: 'all',
+                label:
+                  ev.source === 'workout' ? 'בכל ימי האימון' : ev.source === 'walk' ? 'בכל ימי ההליכה' : 'כל יום',
+              },
+            ] as const).map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                role="radio"
+                aria-checked={moveScope === o.v}
+                onClick={() => setMoveScope(o.v)}
+                className="flex min-h-[52px] w-full items-center gap-3 px-4 text-right text-body"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
+                    moveScope === o.v ? 'border-primary' : 'border-muted-foreground/50',
+                  )}
+                >
+                  {moveScope === o.v && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}
+                </span>
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <p className="-mt-3 mb-4 text-label text-muted-foreground">שינוי קבוע חל מהיום והלאה. ימים שהוזזו בנפרד לא משתנים.</p>
+    </>
+  );
 
   const iconFor = (e: CalEvent) => (e.source === 'workout' ? Dumbbell : e.source === 'walk' ? Footprints : e.type === 'meal' ? Utensils : null);
 
@@ -442,7 +508,6 @@ export default function AppCalendarDay() {
               <span className="flex items-center gap-1.5 text-label font-semibold text-indigo-500 dark:text-indigo-300">
                 <Moon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
                 שינה
-                <span dir="ltr" className="font-normal tabular-nums">{hhmm(bed)}–{hhmm(nextWake)}</span>
               </span>
             </button>
           )}
@@ -458,35 +523,36 @@ export default function AppCalendarDay() {
               const len = (e.end!.getTime() - e.start.getTime()) / MIN;
               const Icon = iconFor(e);
               const width = 100 / pos.cols;
+              // The block is as tall as the time it takes; too short for its name, it's only a colored block.
+              const height = Math.max(len * px - 2, 6);
+              const showText = height >= 22;
               return (
                 <div
                   key={e.key}
                   onPointerDown={(p) => onPointerDown(p, e)}
                   onContextMenu={(p) => p.preventDefault()}
                   className={cn(
-                    'absolute select-none overflow-hidden rounded-inner border px-2 py-1 text-right',
+                    'absolute select-none overflow-hidden rounded-inner border text-right',
+                    showText ? 'px-2 py-0.5' : 'rounded-[6px]',
                     e.source === 'workout' ? 'border-primary/50 bg-primary-tint' : e.source === 'walk' ? 'border-success/40 bg-success/10' : 'border-line bg-surface-raised',
                     dragging && 'z-30 scale-[1.03] shadow-[0_8px_24px_rgba(0,0,0,0.5)]',
                   )}
                   style={{
                     top: yOf(start),
-                    height: Math.max(len * px - 2, 26),
+                    height,
                     right: `${pos.col * width}%`,
                     width: `calc(${width}% - 4px)`,
                     touchAction: dragging ? 'none' : 'pan-y',
                     WebkitTouchCallout: 'none',
                   }}
                 >
-                  <p className="flex items-center gap-1 truncate text-label font-semibold">
-                    {Icon && <Icon className={cn('shrink-0', e.size === 'small' ? 'h-3 w-3' : 'h-3.5 w-3.5')} strokeWidth={2} aria-hidden />}
-                    {e.title}
-                  </p>
-                  {len >= 25 && (
-                    <p className="text-[11px] tabular-nums text-muted-foreground" dir="ltr">
-                      {hhmm(start)}–{hhmm(new Date(start.getTime() + len * MIN))}
+                  {showText && (
+                    <p className="flex items-center gap-1 truncate text-label font-semibold leading-[18px]">
+                      {Icon && <Icon className={cn('shrink-0', e.size === 'small' ? 'h-3 w-3' : 'h-3.5 w-3.5')} strokeWidth={2} aria-hidden />}
+                      <span className="truncate">{e.title}</span>
                     </p>
                   )}
-                  {pos.more > 0 && (
+                  {showText && pos.more > 0 && (
                     <span className="absolute bottom-1 left-1 rounded-pill bg-card-inner px-1.5 text-[11px] font-bold">+{pos.more}</span>
                   )}
                 </div>
@@ -508,7 +574,7 @@ export default function AppCalendarDay() {
                 )}
               >
                 <Lock className="h-3 w-3" strokeWidth={2} aria-hidden />
-                {e.title} <span dir="ltr" className="tabular-nums">{hhmm(e.start)}</span>
+                {e.title}
               </button>
             </div>
           ))}
@@ -531,41 +597,95 @@ export default function AppCalendarDay() {
         </div>
       )}
 
+      {/* An event, opened (a tap): what and when, and change it here */}
+      <BottomSheet
+        open={!!detail}
+        onOpenChange={(o) => !o && setDetail(null)}
+        title={detail ? (detail.event.source === 'sleep' && detail.event.type === 'sleep' ? 'שינה' : detail.event.title) : ''}
+        icon={detail ? (detail.locked ? Lock : iconFor(detail.event) ?? CalendarDays) : undefined}
+      >
+        {detail && (() => {
+          const e = detail.event;
+          const len = e.end ? Math.round((e.end.getTime() - e.start.getTime()) / MIN) : 0;
+          const canMove = !detail.locked && e.source !== 'custom' && !!e.itemKey;
+          const isMeal = e.source === 'habit' && e.type === 'meal';
+          return (
+            <>
+              <div className="mb-4 flex items-center gap-2 rounded-inner bg-card-inner px-4 py-3 text-body">
+                <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={2} aria-hidden />
+                <span>
+                  יום {WEEKDAY_NAME[day.getDay()]}, {format(day, 'd בMMMM', { locale: he })}
+                  {' · '}
+                  <span dir="ltr" className="tabular-nums">
+                    {detail.locked && e.source === 'sleep' && e.type === 'sleep'
+                      ? `${hhmm(e.start)}–${hhmm(nextWake)}`
+                      : len
+                        ? `${hhmm(e.start)}–${hhmm(e.end!)}`
+                        : hhmm(e.start)}
+                  </span>
+                </span>
+              </div>
+              {(detail.locked || e.explanation || e.notes) && (
+                <p className="mb-4 text-body text-muted-foreground">
+                  {detail.locked ? 'השעה הזו נקבעת לפי שעות השינה שלך. אפשר לשנות אותה בהגדרות.' : e.explanation || e.notes}
+                </p>
+              )}
+
+              {canMove && (
+                <>
+                  <label htmlFor="detail-time" className="mb-1.5 block text-label font-semibold">שעת התחלה</label>
+                  <Input id="detail-time" type="time" value={detailTime} onChange={(x) => setDetailTime(x.target.value)} className="mb-4 h-12" />
+                  {scopeChoice(e)}
+                  <PrimaryButton onClick={saveDetail}>שמירה</PrimaryButton>
+                </>
+              )}
+              {e.source === 'custom' && (
+                <PrimaryButton
+                  onClick={() => {
+                    setDetail(null);
+                    setEditor({ open: true, event: e });
+                  }}
+                >
+                  עריכה
+                </PrimaryButton>
+              )}
+              {detail.locked && (
+                <PrimaryButton
+                  onClick={() => {
+                    setDetail(null);
+                    navigate('/app/settings');
+                  }}
+                >
+                  להגדרות
+                </PrimaryButton>
+              )}
+              {isMeal && (
+                <SecondaryButton className="mt-3 w-full" onClick={() => navigate(`/app/guides/meals?meal=${encodeURIComponent(e.title)}`)}>
+                  למדריך הארוחות
+                </SecondaryButton>
+              )}
+              {e.source === 'workout' && (
+                <SecondaryButton className="mt-3 w-full" onClick={() => navigate('/app/workouts')}>
+                  לדף האימונים
+                </SecondaryButton>
+              )}
+              {e.source === 'walk' && (
+                <SecondaryButton className="mt-3 w-full" onClick={() => navigate('/app/walk')}>
+                  להליכה
+                </SecondaryButton>
+              )}
+              {!canMove && e.source !== 'custom' && !detail.locked && !isMeal && e.source !== 'workout' && e.source !== 'walk' && (
+                <PrimaryButton onClick={() => setDetail(null)}>סגירה</PrimaryButton>
+              )}
+            </>
+          );
+        })()}
+      </BottomSheet>
+
       {/* A recurring item was moved: today only, or every <weekday>? */}
       <BottomSheet open={!!pending} onOpenChange={(o) => !o && setPending(null)} title={pending ? `להזיז את ${pending.event.title} ל-${hhmm(pending.start)}?` : ''}>
-        <div role="radiogroup" aria-label="מתי" className="mb-5 divide-y divide-border rounded-inner bg-card-inner">
-          {([
-            { v: 'date', label: `רק היום (יום ${WEEKDAY_NAME[day.getDay()]} ${format(day, 'd/M')})` },
-            { v: 'weekday', label: `כל יום ${WEEKDAY_NAME[day.getDay()]}` },
-            {
-              v: 'all',
-              label:
-                pending?.event.source === 'workout' ? 'בכל ימי האימון' : pending?.event.source === 'walk' ? 'בכל ימי ההליכה' : 'כל יום',
-            },
-          ] as const).map((o) => (
-            <button
-              key={o.v}
-              type="button"
-              role="radio"
-              aria-checked={moveScope === o.v}
-              onClick={() => setMoveScope(o.v)}
-              className="flex min-h-[52px] w-full items-center gap-3 px-4 text-right text-body"
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
-                  moveScope === o.v ? 'border-primary' : 'border-muted-foreground/50',
-                )}
-              >
-                {moveScope === o.v && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}
-              </span>
-              {o.label}
-            </button>
-          ))}
-        </div>
-        <p className="-mt-3 mb-4 text-label text-muted-foreground">שינוי קבוע חל מהיום והלאה. ימים שהוזזו בנפרד לא משתנים.</p>
-        <PrimaryButton onClick={commit}>הזז</PrimaryButton>
+        {pending && scopeChoice(pending.event)}
+        <PrimaryButton onClick={() => commit()}>הזז</PrimaryButton>
         <button type="button" onClick={() => setPending(null)} className="mt-1 min-h-[44px] w-full text-label font-semibold text-muted-foreground">
           ביטול
         </button>

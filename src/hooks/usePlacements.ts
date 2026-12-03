@@ -55,7 +55,12 @@ export async function savePlacements(userId: string, items: Placement[]): Promis
         ? db.from('calendar_placements').delete().eq('user_id', userId).eq('item_key', p.item_key).eq('scope', 'date').eq('day', p.day)
         : db.from('calendar_placements').delete().eq('user_id', userId).eq('item_key', p.item_key).eq('scope', 'weekday').eq('weekday', p.weekday).gte('valid_from', today);
     const { error } = await del;
-    const ins = error ? { error } : await db.from('calendar_placements').insert({ ...p, user_id: userId });
+    let ins = error ? { error } : await db.from('calendar_placements').insert({ ...p, user_id: userId });
+    // Already there (the same move sent twice, e.g. a double tap): update that row instead.
+    if (ins.error?.code === '23505') {
+      const same = db.from('calendar_placements').update({ start_time: p.start_time, duration_min: p.duration_min }).eq('user_id', userId).eq('item_key', p.item_key).eq('scope', p.scope);
+      ins = await (p.scope === 'date' ? same.eq('day', p.day) : same.eq('weekday', p.weekday).eq('valid_from', p.valid_from));
+    }
     if (ins.error) {
       console.error('[placements] save failed:', ins.error.message);
       return false;

@@ -78,7 +78,7 @@ export default function AppWorkouts() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen space-y-card-gap px-4 pb-24 pt-4">
+      <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4">
         <Skeleton className="h-8 w-40 rounded-inner" />
         <Skeleton className="h-12 rounded-inner" />
         <Skeleton className="h-16 rounded-inner" />
@@ -116,7 +116,7 @@ export default function AppWorkouts() {
   };
 
   return (
-    <div className="min-h-screen space-y-card-gap px-4 pb-24 pt-4" dir="rtl">
+    <div className="min-h-screen space-y-card-gap px-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)] pt-4" dir="rtl">
       <header>
         <h1 className="text-screen-title">אימונים</h1>
         {plan && <p className="text-body text-muted-foreground">{plan.name}</p>}

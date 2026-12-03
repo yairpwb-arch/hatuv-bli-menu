@@ -8,17 +8,23 @@ import { savePosition, savedPosition, signedPlayerUrl } from '@/lib/bunny';
  * position, and reports the end (onEnded) so the item can be marked watched.
  * Talks to the player through its Player.js messages (postMessage).
  */
-export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, className }: {
+export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, className, portrait = false, seek }: {
   videoId: string;
   userId: string;
   title?: string;
   autoplay?: boolean;
   onEnded?: () => void;
   className?: string;
+  /** A phone-shaped video (9:16), e.g. the app tour. */
+  portrait?: boolean;
+  /** Jump here (seconds); `n` changes on every tap, so the same chapter twice still jumps. */
+  seek?: { at: number; n: number };
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  // The signed player link without a start time, for jumping to a chapter.
+  const baseUrl = useRef<string | null>(null);
   const ended = useRef(false);
   const lastSaved = useRef(0);
   // The video's length (from bunny-video) and whether the player's own time events arrive.
@@ -42,13 +48,21 @@ export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, c
       length.current = link.seconds ?? null;
       const from = savedPosition(userId, videoId);
       const sep = link.url.includes('?') ? '&' : '?';
+      baseUrl.current = `${link.url}${sep}preload=true&responsive=true`;
       // Resume a few seconds back, so the trainee catches the thread again.
-      setSrc(`${link.url}${sep}autoplay=${autoplay}&preload=true&responsive=true${from > 5 ? `&t=${Math.max(0, from - 3)}` : ''}`);
+      setSrc(`${baseUrl.current}&autoplay=${autoplay}${from > 5 ? `&t=${Math.max(0, from - 3)}` : ''}`);
     })();
     return () => {
       cancelled = true;
     };
   }, [videoId, userId, autoplay]);
+
+  // A chapter tapped: the player starts again from there (it doesn't take our
+  // messages without the app's origin, so a fresh start time is the sure way).
+  useEffect(() => {
+    if (!seek || !baseUrl.current) return;
+    setSrc(`${baseUrl.current}&autoplay=true&t=${Math.max(0, Math.floor(seek.at))}&n=${seek.n}`);
+  }, [seek?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finish = () => {
     if (ended.current) return;
@@ -111,7 +125,11 @@ export function BunnyEmbed({ videoId, userId, title, autoplay = true, onEnded, c
   }, [userId, videoId]);
 
   return (
-    <div className={`relative w-full overflow-hidden bg-black ${className ?? ''}`} style={{ paddingTop: '56.25%' }}>
+    <div
+      className={`relative overflow-hidden bg-black ${portrait ? 'mx-auto' : 'w-full'} ${className ?? ''}`}
+      // 9:16 as wide as the screen allows while the chapters below stay in view.
+      style={portrait ? { aspectRatio: '9 / 16', width: 'min(100%, calc(58dvh * 9 / 16))' } : { paddingTop: '56.25%' }}
+    >
       {error ? (
         <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-body text-white/80">
           לא הצלחנו לטעון את הסרטון. בדקו חיבור ונסו שוב.

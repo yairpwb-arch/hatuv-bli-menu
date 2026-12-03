@@ -6,7 +6,7 @@ export default function AccountDeletion() {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen bg-background px-4 pt-4 pb-20" dir="rtl">
+    <div className="min-h-screen bg-background px-4 pt-4 pb-[calc(3.5rem+var(--app-safe-bottom)+24px)]" dir="rtl">
       {/* Header */}
       <div className="flex items-center gap-2 mb-6 max-w-2xl mx-auto">
         <Button
