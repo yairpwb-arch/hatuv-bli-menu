@@ -6,7 +6,8 @@ import { BookText, Check, FileText, Lock, Play, ShoppingCart, Star } from 'lucid
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { BottomSheet, Card, PrimaryButton } from '@/components/ds';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { Card, PrimaryButton } from '@/components/ds';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { successHaptic, selectionHaptic } from '@/lib/native';
@@ -435,14 +436,25 @@ export default function AppContent() {
       </div>
 
       {/* ── Content details ── */}
-      <BottomSheet open={!!selectedContent} onOpenChange={(o) => !o && setSelectedContent(null)} title={selectedContent?.title ?? ''}>
+      {/* A centered card over a soft blur: no X — tap outside or "סגירה" closes it. */}
+      <DialogPrimitive.Root open={!!selectedContent} onOpenChange={(o) => !o && setSelectedContent(null)}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-[6px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+          <DialogPrimitive.Content
+            dir="rtl"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            className="fixed left-1/2 top-1/2 z-[80] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] border border-border/60 bg-card text-card-foreground shadow-[0_24px_64px_rgba(0,0,0,0.35)] outline-none duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
+            style={{ maxHeight: 'calc(100dvh - var(--app-safe-top) - var(--app-safe-bottom) - 2rem)' }}
+          >
         {selectedContent && (() => {
           const extras = videoExtras(selectedContent.body);
           const vid = bunnyId(selectedContent.video_url);
           return (
-            <div className="space-y-4">
-              <div className="-mt-3 flex flex-wrap items-center gap-2">
-                <p className="text-label font-semibold text-muted-foreground">{metaLine(selectedContent)}</p>
+            <div className="space-y-4 overflow-y-auto overscroll-contain p-5 pt-6">
+              <div className="space-y-1">
+                <p className="text-label font-semibold text-primary-soft">{metaLine(selectedContent)}</p>
+                <DialogPrimitive.Title className="text-card-title leading-snug">{selectedContent.title}</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="sr-only">{selectedContent.title}</DialogPrimitive.Description>
                 {selectedContent.is_bonus && (
                   <Badge variant="outline" className="border-primary/30 bg-primary-tint text-primary-soft">
                     <Star className="ml-1 h-3 w-3" />
@@ -512,7 +524,9 @@ export default function AppContent() {
             </div>
           );
         })()}
-      </BottomSheet>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
     </div>
   );
 }
