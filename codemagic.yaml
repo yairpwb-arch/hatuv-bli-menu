@@ -46,15 +46,15 @@ workflows:
       # target, added to the Xcode project here (scripts/ios-add-workout-live.rb).
       - name: Add the workout Live Activity
         script: |
-          # Off until its profile is signed with the certificate Codemagic holds
-          # (hatov_workoutlive shows "Certificate: Not uploaded", 3.12.2026).
-          # To include it: Start new build → Environment variables →
-          # WORKOUT_LIVE_ACTIVITY = 1.
-          if [ "$WORKOUT_LIVE_ACTIVITY" = "1" ]; then
+          # In every release build (the hatov_workoutlive profile was re-signed
+          # with Codemagic's certificate, 3.12.2026). To leave it out:
+          # Start new build → Environment variables → WORKOUT_LIVE_ACTIVITY = 0.
+          if [ "$WORKOUT_LIVE_ACTIVITY" != "0" ]; then
             gem list -i xcodeproj >/dev/null || gem install xcodeproj --no-document --user-install
             ruby scripts/ios-add-workout-live.rb
+            echo "Workout Live Activity: added"
           else
-            echo "Workout Live Activity: skipped (WORKOUT_LIVE_ACTIVITY is not 1)"
+            echo "Workout Live Activity: skipped (WORKOUT_LIVE_ACTIVITY is 0)"
           fi
 
       - name: Set up code signing
