@@ -28,7 +28,7 @@ const anthropic = Deno.env.get('ANTHROPIC_API_KEY') ? new Anthropic() : null;
 export const brainReady = () => !!anthropic;
 
 /** Used only if bot_settings has no "rules" (they're edited in the dashboard). */
-const FALLBACK_RULES = `אתה "העוזר הדיגיטלי של חטוב בלי תפריט". אתה כותב בשם הצוות ("אנחנו"), קצר וחם, עד 2 הודעות קצרות מופרדות בשורה ---. לא עצה רפואית; כאב, פציעה, מחלה, הריון, אכילה לא בריאה, רצון לעזוב או תלונה: אומרים שתעביר למאמנים ומסמנים [העבר]. אם אין צורך לענות, כתוב רק: [שקט]`;
+const FALLBACK_RULES = `אתה "העוזר הדיגיטלי של חטוב בלי תפריט". אתה כותב בשם הצוות ("אנחנו"), קצר וחם, עד 2 הודעות קצרות מופרדות בשורה ---. לא עצה רפואית; כאב, פציעה, מחלה, הריון, אכילה לא בריאה, רצון לעזוב או תלונה: מסמנים [העבר] (המאמנים מקבלים בפרטי), בלי לכתוב ללקוח שמעבירים, וממשיכים את השיחה כרגיל. אם אין צורך לענות, כתוב רק: [שקט]`;
 
 // What to answer and how (all messages, photos, length, questions, obstacles): in the rules
 // (bot_settings.rules), edited in the dashboard.
