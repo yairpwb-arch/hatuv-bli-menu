@@ -67,7 +67,7 @@ export async function sendAndLog(db: SupabaseClient, chatId: string, userId: str
 
 /** An emoji on the client's latest message in the chat (like tapping a reaction in WhatsApp). */
 export async function reactToLatest(db: SupabaseClient, chatId: string, reaction: string) {
-  const { data } = await db.from('whatsapp_messages').select('wa_message_id').eq('chat_id', chatId).eq('sender', 'client')
+  const { data } = await db.from('whatsapp_messages').select('wa_message_id, user_id, text').eq('chat_id', chatId).eq('sender', 'client')
     .not('wa_message_id', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (!data?.wa_message_id) return false;
   const res = await fetch(green('sendReaction'), {
@@ -76,6 +76,15 @@ export async function reactToLatest(db: SupabaseClient, chatId: string, reaction
     body: JSON.stringify({ chatId, idMessage: data.wa_message_id, reaction }),
   }).catch(() => null);
   if (!res?.ok) console.error('[wa] sendReaction failed', res?.status, res ? await res.text() : '');
+  // Kept in the chat history, so the next answer knows that message was already answered.
+  if (res?.ok) {
+    const said = (data.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const { error } = await db.from('whatsapp_messages').insert({
+      chat_id: chatId, user_id: data.user_id ?? null, sender: 'bot', type: 'other',
+      text: `[סימנת ${reaction} על ההודעה שלו${said ? ` "${said}"` : ''}: ההודעה הזו כבר נענתה]`,
+    });
+    if (error) console.error('[wa] reaction log failed', error.message);
+  }
   return !!res?.ok;
 }
 
