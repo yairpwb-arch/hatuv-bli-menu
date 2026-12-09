@@ -141,6 +141,9 @@ export async function replies(db: SupabaseClient) {
 
 // ── Messages the bot starts ───────────────────────────────────────────────────
 
+/** Friday 11:30, to one who hasn't put today's weight in the app. */
+const WEIGH_QUESTION = 'היי זכרת להישקל הבוקר?';
+
 const TASKS = {
   checkin:
     'הודעת "מה קורה?" ללקוח שלא עדכן כבר יומיים (לא כתב בקבוצה, לא נשקל, לא סימן אימון או הליכה). חמה ואישית, בלי אשמה ובלי לציין שעברו יומיים. אפשר להתייחס לשלב שלו או להרגל שעבד לו. הודעה אחת קצרה, עם שאלה אחת.',
@@ -342,15 +345,28 @@ export async function proactive(db: SupabaseClient) {
     // The new stage's content, unwatched: two fixed messages, the coaches' words. Saturday night
     // (after Shabbat) on the day it opened, and Sunday. Each only if he still hasn't watched.
     const contentMsg =
-      il.weekday === 6 && il.minutes >= 21 * 60 + 30 && il.minutes < 21 * 60 + 50 ? { daysAgo: 0, text: 'יצא לך לראות היום כבר את התכנים החדשים?' }
-      : il.weekday === 0 && il.minutes >= 19 * 60 && il.minutes < 19 * 60 + 20 ? { daysAgo: 1, text: 'מה קורה? ראית את התכנים?' }
+      il.weekday === 6 && il.minutes >= 21 * 60 + 30 && il.minutes < 21 * 60 + 50 ? { daysAgo: 0, texts: ['שבוע טוב!', 'יצא לך לראות כבר את התכנים החדשים היום?'] }
+      : il.weekday === 0 && il.minutes >= 19 * 60 && il.minutes < 19 * 60 + 20 ? { daysAgo: 1, texts: ['מה קורה? ראית את התכנים?'] }
       : null;
     if (contentMsg && !sentSince('content', 20 * HOUR)) {
       const stage = await latestStage(db, g.user_id);
       if (stage && stage.daysAgo === contentMsg.daysAgo && stage.unwatchedVideos.length > 0) {
-        await deliver(db, g.chat_id, g.user_id, [contentMsg.text]);
-        await db.from('bot_proactive').insert({ chat_id: g.chat_id, user_id: g.user_id, kind: 'content', text: contentMsg.text });
+        await deliver(db, g.chat_id, g.user_id, contentMsg.texts);
+        await db.from('bot_proactive').insert({ chat_id: g.chat_id, user_id: g.user_id, kind: 'content', text: contentMsg.texts.join('\n---\n') });
         sent.push({ chat: g.chat_id, kind: 'content' });
+        continue;
+      }
+    }
+
+    // Friday 11:30: one who hasn't put today's weight in the app. A fixed message, the coaches' words;
+    // the answer to it ("כן" / "לא") is in the bot's rules.
+    if (il.weekday === 5 && il.minutes >= 11 * 60 + 30 && il.minutes < 11 * 60 + 50 && !sentSince('weigh', 20 * HOUR)) {
+      const { weighedToday } = await weekData(db, g.user_id);
+      if (!weighedToday) {
+        const text = WEIGH_QUESTION;
+        await deliver(db, g.chat_id, g.user_id, [text]);
+        await db.from('bot_proactive').insert({ chat_id: g.chat_id, user_id: g.user_id, kind: 'weigh', text });
+        sent.push({ chat: g.chat_id, kind: 'weigh' });
         continue;
       }
     }
@@ -384,6 +400,8 @@ export async function proactive(db: SupabaseClient) {
       kind = 'friday';
       task = TASKS.friday.replace('{weight}', w.weighedToday
         ? 'אם המשקל עלה: בלי דרמה, עם ההסבר על תנודות (כמו במדריך השקילה).'
+        : sentSince('weigh', 12 * HOUR)
+        ? 'כבר שאלנו אותו הבוקר על השקילה: לא מזכירים שקילה בכלל, ובמשוב לא מתייחסים למשקל.'
         : 'הלקוח עוד לא נשקל היום: מזכירים בעדינות להישקל לפני השבת, ובמשוב לא מתייחסים למשקל.');
       // Without the habit ticks: no picking habits before the survey says how the week went.
       extra = w.text.split('\n').filter((l) => !w.habitsLine || l !== w.habitsLine).join('\n');
