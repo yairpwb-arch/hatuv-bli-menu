@@ -1,3 +1,4 @@
+import { withTime } from '@/lib/timedExercise';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
@@ -91,7 +92,7 @@ export function useWeekPlan(userId: string | undefined, currentWeek: number, pla
         .in('plan_day_id', dayIds)
         .order('sort_order', { ascending: true });
       const byDay: Record<string, WorkoutPlanExercise[]> = {};
-      for (const pe of (data ?? []) as WorkoutPlanExercise[]) (byDay[pe.plan_day_id] ??= []).push(pe);
+      for (const pe of ((data ?? []) as WorkoutPlanExercise[]).map(withTime)) (byDay[pe.plan_day_id] ??= []).push(pe);
       return byDay;
     },
   });

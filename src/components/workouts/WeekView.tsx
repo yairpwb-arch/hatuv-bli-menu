@@ -26,6 +26,7 @@ import { DoneDetails, DoneSheet } from './DoneSheet';
 import { cn } from '@/lib/utils';
 import { EditDaysDialog } from './EditDaysDialog';
 import { SessionSummaryDialog } from './SessionSummaryDialog';
+import { queueWorkoutAfterWalk, takeReadyWorkout } from '@/lib/walkThenWorkout';
 import { DayStatus, OwnPlanCard, WEEKDAY_SHORT, WalkCard, WorkoutCard } from './WeekCards';
 import { PendingDay, StageDayPrompt } from './StageDayPrompt';
 
@@ -48,7 +49,8 @@ export function WeekView({
   planDays: WorkoutPlanDay[];
   sessions: Session[];
   watchWorkouts: WatchWorkout[];
-  onStart: (day: WorkoutPlanDay, exercises: WorkoutPlanExercise[]) => void;
+  /** withWalk: this week's walk is joined to the workout and gets marked done with it. */
+  onStart: (day: WorkoutPlanDay, exercises: WorkoutPlanExercise[], opts?: { withWalk?: boolean }) => void;
   /** A mark was added or undone — the page refreshes its weekly summary. */
   onChanged?: () => void;
   /** Days (yyyy-MM-dd) with an activity outside the plan — a dot in the week strip. */
@@ -234,6 +236,52 @@ export function WeekView({
   const sessionFor = (dayId: string, date: string) => sessions.find((s) => s.plan_day_id === dayId && localDay(s.completed_at) === date);
   const loggedAs = (type: 'walk' | 'workout', date: string) => plan.logs.some((l) => l.activity_type === type && l.completed_at === date);
 
+  // A walk done on another day of the week (e.g. joined to a workout) counts as the
+  // week's walk: each such walk covers the earliest planned walk still open.
+  const walkCover = useMemo(() => {
+    const planned = plan.week.filter((d) => walksOn(new Date(`${d}T12:00:00`).getDay()).length > 0);
+    const walkLogs = plan.logs.filter((l) => l.activity_type === 'walk').map((l) => l.completed_at);
+    const extra = walkLogs.filter((d) => !planned.includes(d)).sort();
+    const open = planned.filter((d) => !walkLogs.includes(d)).sort();
+    const map = new Map<string, string>();
+    open.forEach((d, i) => { if (extra[i]) map.set(d, extra[i]); });
+    return map;
+  }, [plan.week, plan.logs, plan.walks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const walkDone = (date: string) => loggedAs('walk', date) || walkCover.has(date);
+  // Planned walks this week still waiting (not done, not covered by another day's walk).
+  const openWalks = plan.week.filter((d) => walksOn(new Date(`${d}T12:00:00`).getDay()).length > 0 && !walkDone(d));
+
+  // "Join the walk to the workout": chosen on the workout card, kept (next weeks too) until unticked.
+  const linkKey = `walk-link:${userId}`;
+  const [walkLinked, setWalkLinked] = useState(() => {
+    try { return localStorage.getItem(linkKey) === '1'; } catch { return false; }
+  });
+  const toggleWalkLink = () => {
+    selectionHaptic();
+    setWalkLinked((on) => {
+      try {
+        if (on) localStorage.removeItem(linkKey);
+        else localStorage.setItem(linkKey, '1');
+      } catch { /* private mode */ }
+      return !on;
+    });
+  };
+  // Offered while a walk of this week is still open and none was done today.
+  const canLinkWalk = openWalks.length > 0 && !loggedAs('walk', today);
+  // Joined today: one card (walk, then the workout) and one start button.
+  const joinedToday = canLinkWalk && walkLinked;
+
+  // Back from the joined walk (saved): its workout starts by itself, once.
+  const exercisesReady = !!plan.exercisesByDay && Object.keys(plan.exercisesByDay).length > 0;
+  useEffect(() => {
+    if (!exercisesReady) return;
+    const dayId = takeReadyWorkout();
+    if (!dayId) return;
+    const d = planDays.find((x) => x.id === dayId);
+    const ex = plan.exercisesByDay[dayId] ?? [];
+    if (d && ex.length > 0) onStart(d, ex);
+  }, [exercisesReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const statusOf = (date: string, done: boolean): DayStatus =>
     done ? 'done' : date === today ? 'today' : date < today ? 'missed' : 'planned';
 
@@ -247,7 +295,7 @@ export function WeekView({
     const allDone =
       ws.length + wk.length > 0 &&
       ws.every((d) => workoutDone(d.id, date, ws.length === 1)) &&
-      (wk.length === 0 || loggedAs('walk', date));
+      (wk.length === 0 || walkDone(date));
     const own = plannedOn(date);
     return {
       hasWorkout: ws.length > 0 || own.some((e) => e.type === 'workout'),
@@ -316,7 +364,18 @@ export function WeekView({
             exercises={plan.exercisesByDay[d.id] ?? []}
             status={statusOf(selected, done)}
             doneAt={session?.completed_at ?? (done ? selected : undefined)}
-            onStart={() => onStart(d, plan.exercisesByDay[d.id] ?? [])}
+            onStart={() => {
+              const ex = plan.exercisesByDay[d.id] ?? [];
+              // Joined: the walk first (GPS); when it's saved, this workout starts right after.
+              if (selected === today && joinedToday && onStartWalk) {
+                queueWorkoutAfterWalk(d.id);
+                onStartWalk(today);
+                return;
+              }
+              onStart(d, ex);
+            }}
+            walkLink={selected === today && canLinkWalk ? { on: walkLinked, onToggle: toggleWalkLink } : undefined}
+            withWalk={selected === today && joinedToday}
             onManual={canUndo(selected) ? () => setManual({ kind: 'workout', day: selected, planDayId: d.id }) : undefined}
             onViewSummary={session ? () => setSummaryId(session.id) : undefined}
             onDoneTap={() => openWorkoutDone(d.id, selected)}
@@ -326,7 +385,8 @@ export function WeekView({
         ),
       };
     }),
-    ...selWalks.map((w) => {
+    // Joined to today's workout: the walk lives inside the workout card.
+    ...selWalks.filter(() => !(selected === today && joinedToday && selWorkouts.length > 0)).map((w) => {
       const ev = eventFor('walk');
       return {
         at: ev?.start.getTime() ?? NO_TIME,
@@ -335,9 +395,16 @@ export function WeekView({
           <WalkCard
             key={w.id}
             weekday={selWd}
-            status={statusOf(selected, loggedAs('walk', selected))}
+            status={statusOf(selected, walkDone(selected))}
+            note={
+              !loggedAs('walk', selected) && walkCover.has(selected)
+                ? `בוצעה ביום ${WEEKDAY_SHORT[new Date(`${walkCover.get(selected)}T12:00:00`).getDay()]}`
+                : !walkDone(selected) && canLinkWalk && walkLinked && openWalks[0] === selected && selWorkouts.length > 0
+                ? 'מחוברת לאימון של היום'
+                : undefined
+            }
             watchWalk={watchWalk}
-            onDoneTap={() => openWalkDone(selected)}
+            onDoneTap={() => openWalkDone(walkCover.get(selected) ?? selected)}
             onManual={canUndo(selected) ? () => setManual({ kind: 'walk', day: selected }) : undefined}
             onStartGps={onStartWalk ? () => onStartWalk(selected) : undefined}
             time={timeOf(ev)}

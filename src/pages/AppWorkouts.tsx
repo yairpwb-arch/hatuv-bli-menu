@@ -29,6 +29,7 @@ import { toast } from 'sonner';
 import { loadMyWorkout } from '@/lib/myWorkouts';
 import { ExtraWorkoutOffer } from '@/components/workouts/ExtraWorkoutOffer';
 import { startOfWeek } from 'date-fns';
+import { supabase } from '@/integrations/supabase/client';
 
 type View = 'week' | 'calendar' | 'history';
 const VIEWS: { value: View; label: string }[] = [
@@ -87,7 +88,18 @@ export default function AppWorkouts() {
     );
   }
 
-  const handleStartSession = (planDay: WorkoutPlanDay, exercises: WorkoutPlanExercise[]) => {
+  /** The walk joined to the workout: logged for today, like "ביצעתי הליכה". */
+  const markJoinedWalk = async (day: string) => {
+    if (!user) return false;
+    const { error } = await supabase.from('activity_log').insert({ user_id: user.id, activity_type: 'walk', completed_at: day, source: 'manual' } as never);
+    if (error && error.code !== '23505') {
+      console.error('[workouts] joined walk failed:', error.message);
+      return false;
+    }
+    return true;
+  };
+
+  const handleStartSession = (planDay: WorkoutPlanDay, exercises: WorkoutPlanExercise[], opts?: { withWalk?: boolean }) => {
     start({
       planDay,
       exercises,
@@ -98,12 +110,18 @@ export default function AppWorkouts() {
           setsDone: result.setsDone,
           totalVolumeKg: result.totalVolumeKg,
         });
+        const day = format(new Date(), 'yyyy-MM-dd');
+        // The week's walk joined to this workout: done together with it.
+        const walkMarked = !!sessionId && !!opts?.withWalk && (await markJoinedWalk(day));
+        if (walkMarked && user) {
+          await queryClient.invalidateQueries({ queryKey: ['activity-week', user.id] });
+        }
         setSummaryKey((k) => k + 1);
         // Saved by mistake? Five seconds to take it back (sets included).
         if (sessionId && user) {
-          const day = format(new Date(), 'yyyy-MM-dd');
-          showUndo('האימון סומן כבוצע', async () => {
+          showUndo(walkMarked ? 'האימון וההליכה סומנו כבוצעו' : 'האימון סומן כבוצע', async () => {
             await deleteWorkoutSession(user.id, sessionId, day);
+            if (walkMarked) await supabase.from('activity_log').delete().eq('user_id', user.id).eq('activity_type', 'walk').eq('completed_at', day);
             await Promise.all([
               queryClient.invalidateQueries({ queryKey: ['workout-sessions', user.id] }),
               queryClient.invalidateQueries({ queryKey: ['activity-week', user.id] }),

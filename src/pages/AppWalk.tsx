@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { Camera, ChevronDown, Crosshair, MapPin, Pause, Play, Share2, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { walkSaved } from '@/lib/walkThenWorkout';
+import { TreadmillWalk } from '@/components/walk/TreadmillWalk';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PhotoSourceButtons } from '@/components/profile/PhotoSource';
@@ -79,6 +81,8 @@ export default function AppWalk() {
   const [count, setCount] = useState(3);
   const [autoPauseOn, setAutoPauseOn] = useState(read(AUTO_PAUSE_KEY) !== 'off');
   const [follow, setFollow] = useState(true);
+  // On the treadmill: no location, only a clock (its own screen).
+  const [treadmill, setTreadmill] = useState(false);
 
   // ── The walk ──
   const [points, setPoints] = useState<TrackPoint[]>([]);
@@ -120,7 +124,7 @@ export default function AppWalk() {
 
   // ── Location: on from "ready" until the summary ──
   useEffect(() => {
-    if (phase === 'intro' || phase === 'summary') return;
+    if (phase === 'intro' || phase === 'summary' || treadmill) return;
     let stop: (() => void) | null = null;
     let cancelled = false;
     watchLocation(onFix, (e) => setGpsError(e)).then((s) => {
@@ -132,7 +136,7 @@ export default function AppWalk() {
       stop?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase === 'intro' || phase === 'summary']);
+  }, [phase === 'intro' || phase === 'summary' || treadmill]);
 
   const onFix = useCallback((p: TrackPoint) => {
     setGpsError(null);
@@ -290,6 +294,8 @@ export default function AppWalk() {
     if (photoOk) toast('ההליכה נשמרה');
     else toast.error('ההליכה נשמרה, אבל התמונה לא נשמרה');
     walk.end();
+    // Joined to a workout: it starts as soon as the workouts page opens.
+    walkSaved();
     navigate('/app/workouts', { replace: pathname === '/app/walk' });
   };
 
@@ -320,6 +326,19 @@ export default function AppWalk() {
   };
 
   // ── Screens ──
+  if (treadmill) {
+    return (
+      <TreadmillWalk
+        onClose={() => setTreadmill(false)}
+        onSaved={() => {
+          walk.end();
+          // Joined to a workout: it starts as soon as the workouts page opens.
+          walkSaved();
+          navigate('/app/workouts', { replace: pathname === '/app/walk' });
+        }}
+      />
+    );
+  }
   if (phase === 'intro') {
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-5 bg-background px-6 text-center" dir="rtl">
@@ -337,6 +356,9 @@ export default function AppWalk() {
         >
           המשך
         </PrimaryButton>
+        <button type="button" onClick={() => setTreadmill(true)} className="min-h-[44px] text-body font-semibold text-primary-soft">
+          הולכים בהליכון? התחלה בלי מיקום
+        </button>
         <button type="button" onClick={close} className="min-h-[44px] text-label font-semibold text-muted-foreground">
           לא עכשיו
         </button>
@@ -545,6 +567,13 @@ export default function AppWalk() {
                 התחל בכל זאת
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => { selectionHaptic(); setTreadmill(true); }}
+              className="min-h-[48px] w-full rounded-button border border-border text-body font-semibold"
+            >
+              התחלה בהליכון (בלי מיקום)
+            </button>
           </>
         )}
 

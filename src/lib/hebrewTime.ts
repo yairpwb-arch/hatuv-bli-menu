@@ -24,6 +24,7 @@ export function restLabel(seconds: number | null | undefined): string | null {
 }
 
 /** "3 × 8–12" (or "3 × 10" when the range is a single number). */
-export function setsRepsLabel(sets: number, repsMin: number, repsMax: number): string {
-  return repsMin === repsMax ? `${sets} × ${repsMin}` : `${sets} × ${repsMin}–${repsMax}`;
+export function setsRepsLabel(sets: number, repsMin: number, repsMax: number, seconds = false): string {
+  const range = repsMin === repsMax || seconds && repsMax < repsMin ? `${repsMin}` : `${repsMin}–${repsMax}`;
+  return seconds ? `${sets} × ${range} שנ׳` : `${sets} × ${range}`;
 }

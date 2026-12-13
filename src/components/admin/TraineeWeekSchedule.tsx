@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { addDays, format, startOfWeek } from 'date-fns';
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Footprints } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { fetchPlacements, placementFor, type Placement } from '@/hooks/usePlacements';
+import { placementFor, type Placement } from '@/hooks/usePlacements';
 import { cn } from '@/lib/utils';
+import { kindInfo, tallyType } from '@/lib/activityKinds';
 
 // These tables aren't all in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -12,7 +13,7 @@ const db = supabase as any;
 const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const dayKey = (d: Date) => format(d, 'yyyy-MM-dd');
 
-type Kind = 'plan' | 'walk' | 'own';
+type Kind = 'plan' | 'walk' | 'own' | 'act';
 interface Item {
   key: string;
   kind: Kind;
@@ -20,7 +21,18 @@ interface Item {
   time: string | null;
   done: boolean;
   workout: boolean;
+  /** What was actually done (minutes, km), when the trainee logged it. */
+  detail?: string;
+  /** Something the trainee changed themselves (a time, a day, a moved item). */
+  changed?: string;
 }
+
+interface Act {
+  id: string; kind: string; custom_name: string | null; day: string; started_at: string | null;
+  duration_min: number | null; distance_m: number | null; session_id: string | null;
+}
+const actDetail = (a: Act) =>
+  [a.duration_min ? `${a.duration_min} דק'` : null, a.distance_m ? `${(a.distance_m / 1000).toFixed(1)} ק״מ` : null].filter(Boolean).join(' · ') || undefined;
 
 interface Data {
   planned: { plan_day_id: string; weekday: number; workout_plan_days: { name: string } | null }[];
@@ -28,8 +40,12 @@ interface Data {
   events: {
     id: string; type: string; title: string; starts_at: string; repeat_rule: string | null;
     repeat_days: number[] | null; repeat_until: string | null; excluded_days: string[] | null; done_at: string | null;
+    parent_id: string | null; original_day: string | null; my_workout_id: string | null;
   }[];
-  placements: Placement[];
+  placements: (Placement & { updated_at?: string | null })[];
+  /** When each plan workout's / walk's day was last set by the trainee. */
+  setAt: Map<string, string>;
+  acts: Act[];
   done: Set<string>;
 }
 
@@ -55,13 +71,17 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
     (async () => {
       const startIso = new Date(`${from}T00:00:00`).toISOString();
       const endIso = addDays(new Date(`${to}T00:00:00`), 1).toISOString();
-      const [sched, walks, events, placed, log, sessions] = await Promise.all([
-        db.from('workout_day_schedule').select('plan_day_id, weekday, workout_plan_days(name)').eq('user_id', userId),
-        db.from('user_walking_schedule').select('walk_number, day_of_week').eq('user_id', userId).eq('is_active', true),
-        db.from('calendar_events').select('*').eq('user_id', userId).in('type', ['walk', 'workout']).is('parent_id', null).lt('starts_at', endIso),
-        fetchPlacements(userId),
+      const [sched, walks, events, placed, log, sessions, acts] = await Promise.all([
+        db.from('workout_day_schedule').select('plan_day_id, weekday, created_at, workout_plan_days(name)').eq('user_id', userId),
+        db.from('user_walking_schedule').select('walk_number, day_of_week, created_at').eq('user_id', userId).eq('is_active', true),
+        // Moved / done copies of a repeating item (parent_id set) too: they show where they really are.
+        db.from('calendar_events').select('*').eq('user_id', userId).in('type', ['walk', 'workout']).lt('starts_at', endIso),
+        db.from('calendar_placements').select('item_key, scope, day, weekday, start_time, duration_min, valid_from, updated_at').eq('user_id', userId)
+          .then((r: { data: (Placement & { updated_at?: string | null })[] | null }) => ({ list: (r.data ?? []).map((p) => ({ ...p, start_time: String(p.start_time).slice(0, 5) })) })),
         db.from('activity_log').select('activity_type, completed_at').eq('user_id', userId).gte('completed_at', from).lte('completed_at', to),
         db.from('workout_session_logs').select('completed_at').eq('user_id', userId).gte('completed_at', startIso).lt('completed_at', endIso),
+        // What the trainee did by their own choice (a run, a workout they built, a GPS walk…).
+        db.from('activities').select('id, kind, custom_name, day, started_at, duration_min, distance_m, session_id').eq('user_id', userId).eq('status', 'done').gte('day', from).lte('day', to),
       ]);
       if (gone) return;
       const done = new Set<string>(((log.data ?? []) as { activity_type: string; completed_at: string }[]).map((l) => `${l.activity_type}:${l.completed_at}`));
@@ -71,6 +91,11 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
         walks: walks.data ?? [],
         events: events.data ?? [],
         placements: placed.list,
+        setAt: new Map<string, string>([
+          ...((sched.data ?? []) as { plan_day_id: string; created_at: string }[]).map((x) => [`workout:${x.plan_day_id}`, x.created_at] as [string, string]),
+          ...((walks.data ?? []) as { walk_number: number; created_at: string; day_of_week: number | null }[]).filter((w) => w.day_of_week !== null).map((w) => [`walk:${w.walk_number}`, w.created_at] as [string, string]),
+        ]),
+        acts: ((acts.data ?? []) as Act[]).filter((a) => !a.session_id),
         done,
       });
     })();
@@ -84,13 +109,28 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
     return days.map((d) => {
       const key = dayKey(d);
       const wd = d.getDay();
-      const timeOf = (itemKey: string) => placementFor(data.placements, itemKey, key, wd)?.start_time ?? null;
+      const placed = (itemKey: string) => placementFor(data.placements, itemKey, key, wd) as (Placement & { updated_at?: string | null }) | null;
+      const timeOf = (itemKey: string) => placed(itemKey)?.start_time ?? null;
+      const short = (iso: string) => format(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso), 'd/M');
+      // Changed by the trainee: a time for this date only, or a new weekly time / day set lately (2 weeks).
+      const recent = (iso?: string | null) => !!iso && Date.now() - new Date(iso).getTime() < 14 * 86400_000;
+      const changeOf = (itemKey: string, dayKeyOf: string) => {
+        const p = placed(itemKey);
+        if (p?.scope === 'date') return `שינה שעה רק לתאריך הזה${p.updated_at ? ` (${short(p.updated_at)})` : ''}`;
+        if (p && recent(p.updated_at ?? p.valid_from)) return `שינה שעה קבועה ב-${short(p.updated_at ?? p.valid_from!)}`;
+        const set = data.setAt.get(dayKeyOf);
+        if (recent(set)) return `קבע את היום ב-${short(set!)}`;
+        return undefined;
+      };
       const items: Item[] = [];
+      const dayActs = data.acts.filter((a) => a.day === key);
+      const usedActs = new Set<string>();
       for (const p of data.planned.filter((x) => x.weekday === wd)) {
         items.push({
           key: `plan:${p.plan_day_id}`, kind: 'plan', workout: true,
           title: p.workout_plan_days?.name || 'אימון מהתוכנית',
           time: timeOf(`workout:${p.plan_day_id}`), done: data.done.has(`workout:${key}`),
+          changed: changeOf(`workout:${p.plan_day_id}`, `workout:${p.plan_day_id}`),
         });
       }
       for (const w of data.walks.filter((x) => x.day_of_week === wd)) {
@@ -98,19 +138,47 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
           key: `walk:${w.walk_number}`, kind: 'walk', workout: false,
           title: `הליכה ${w.walk_number === 1 ? 'ראשונה' : 'שנייה'}`,
           time: timeOf('walk'), done: data.done.has(`walk:${key}`),
+          changed: changeOf('walk', `walk:${w.walk_number}`),
         });
+        // A walk the trainee logged that day (GPS / by hand): its minutes and km on the plan walk.
+        const a = dayActs.find((x) => tallyType(x.kind) === 'walk' && !usedActs.has(x.id));
+        if (a) {
+          usedActs.add(a.id);
+          const it = items[items.length - 1];
+          it.done = true;
+          it.detail = actDetail(a);
+        }
       }
       for (const e of data.events) {
         const first = new Date(e.starts_at);
         const firstDay = dayKey(first);
-        const on = e.repeat_rule
+        const on = e.parent_id
+          ? firstDay === key
+          : e.repeat_rule
           ? key >= firstDay && (!e.repeat_until || key <= e.repeat_until) && !(e.excluded_days ?? []).includes(key) &&
             (e.repeat_rule === 'daily' || (e.repeat_days ?? []).includes(wd))
           : firstDay === key;
         if (!on) continue;
+        const ownDone = (!e.repeat_rule || !!e.parent_id) && !!e.done_at;
+        // Done as an activity that day (e.g. their saved workout, a GPS walk): one row, marked done.
+        const a = ownDone ? undefined : dayActs.find((x) => !usedActs.has(x.id) && tallyType(x.kind) === (e.type === 'walk' ? 'walk' : 'workout'));
+        if (a) usedActs.add(a.id);
         items.push({
           key: `own:${e.id}`, kind: 'own', workout: e.type === 'workout',
-          title: e.title, time: format(first, 'HH:mm'), done: !e.repeat_rule && !!e.done_at,
+          title: e.title, time: format(first, 'HH:mm'), done: ownDone || !!a,
+          detail: a ? actDetail(a) : undefined,
+          changed: e.parent_id && e.original_day && e.original_day !== key
+            ? `הזיז מיום ${DAY_NAMES[new Date(`${e.original_day}T12:00:00`).getDay()]} (${short(e.original_day)})`
+            : undefined,
+        });
+      }
+      // Everything else the trainee did by choice: a run, a class, a workout they built…
+      for (const a of dayActs.filter((x) => !usedActs.has(x.id))) {
+        items.push({
+          key: `act:${a.id}`, kind: 'act', workout: tallyType(a.kind) === 'workout',
+          title: a.custom_name || kindInfo(a.kind).label,
+          time: a.started_at ? format(new Date(a.started_at), 'HH:mm') : null,
+          done: true, detail: actDetail(a),
         });
       }
       items.sort((a, b) => (a.time ?? '99').localeCompare(b.time ?? '99'));
@@ -130,6 +198,7 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
   ];
   const workoutsCount = week?.reduce((n, d) => n + d.items.filter((i) => i.workout).length, 0) ?? 0;
   const walksCount = week?.reduce((n, d) => n + d.items.filter((i) => !i.workout).length, 0) ?? 0;
+  const changesCount = week?.reduce((n, d) => n + d.items.filter((i) => i.changed).length, 0) ?? 0;
 
   return (
     <div className="overflow-hidden rounded-xl border border-border">
@@ -145,7 +214,7 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">הלו״ז השבועי של המתאמן</p>
           <p className="truncate text-xs text-muted-foreground">
-            {data ? `באילו ימים המתאמן קבע אימונים והליכות · השבוע: ${workoutsCount} אימונים, ${walksCount} הליכות` : 'טוען…'}
+            {data ? `אימונים, הליכות ומה שעשה בעצמו · השבוע: ${workoutsCount} אימונים, ${walksCount} הליכות${changesCount ? ` · ${changesCount} שינויים שלו` : ''}` : 'טוען…'}
           </p>
         </div>
         <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
@@ -193,6 +262,8 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
                             it.kind === 'plan' && 'border-primary/30 bg-primary/5',
                             it.kind === 'walk' && 'border-success/30 bg-success/5',
                             it.kind === 'own' && 'border-sky-500/30 bg-sky-500/5',
+                            it.kind === 'act' && 'border-violet-500/30 bg-violet-500/5',
+                            it.changed && 'ring-1 ring-amber-500/50',
                           )}
                         >
                           <Icon
@@ -201,12 +272,18 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
                               it.kind === 'plan' && 'text-primary',
                               it.kind === 'walk' && 'text-success',
                               it.kind === 'own' && 'text-sky-600',
+                              it.kind === 'act' && 'text-violet-600',
                             )}
                           />
-                          <p className="min-w-0 flex-1 truncate text-xs font-medium">
-                            {it.title}
-                            {it.kind === 'own' && <span className="font-normal text-muted-foreground"> · הוסיף בעצמו</span>}
-                          </p>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-medium">
+                              {it.title}
+                              {it.kind === 'own' && <span className="font-normal text-muted-foreground"> · הוסיף בעצמו</span>}
+                              {it.kind === 'act' && <span className="font-normal text-muted-foreground"> · עשה בעצמו</span>}
+                              {it.detail && <span className="font-normal text-muted-foreground"> · {it.detail}</span>}
+                            </p>
+                            {it.changed && <p className="truncate text-[11px] font-medium text-amber-600">✎ {it.changed}</p>}
+                          </div>
                           {it.time && <span className="shrink-0 text-[11px] text-muted-foreground" dir="ltr">{it.time}</span>}
                           {it.done && <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-label="בוצע" />}
                         </div>
@@ -223,7 +300,9 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
               עוד לא שובצו ליום: {unplaced.join(', ')}
             </p>
           )}
-          <p className="text-[11px] text-muted-foreground">שעה מופיעה רק כשהמתאמן קבע אותה בעצמו. ✓ = בוצע.</p>
+          <p className="text-[11px] text-muted-foreground">
+            כתום: מהתוכנית · ירוק: הליכות · כחול: הוסיף ליומן · סגול: עשה בעצמו · ✎ צהוב: שינה בעצמו (שעה, יום או הזזה). שעה מופיעה רק כשהמתאמן קבע אותה. ✓ = בוצע.
+          </p>
         </div>
       )}
     </div>

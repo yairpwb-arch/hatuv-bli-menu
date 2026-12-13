@@ -1,3 +1,4 @@
+import { withTime } from '@/lib/timedExercise';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -43,8 +44,10 @@ export interface WorkoutPlanExercise {
   reps_min: number;
   reps_max: number;
   rest_seconds: number;
-  /** A workout the trainee built: this exercise is done for a time per set, not reps. */
+  /** Done for a time per set, not reps (a built workout's time, or a plan's is_duration). */
   target_seconds?: number | null;
+  /** A plan exercise done for a time: reps_min / reps_max are seconds. */
+  is_duration?: boolean;
   notes: string | null;
   sort_order: number;
   exercises: Exercise;
@@ -138,7 +141,7 @@ export function useWorkoutPlan() {
         return [];
       }
 
-      return (data ?? []) as WorkoutPlanExercise[];
+      return ((data ?? []) as WorkoutPlanExercise[]).map(withTime);
     },
     enabled: !!todayPlanDay?.id,
   });
