@@ -1804,8 +1804,8 @@ export default function AdminUsers() {
                               <button
                                 type="button"
                                 onClick={() => setDeletingWalk(walk)}
-                                title="מחק הליכה"
-                                aria-label="מחק הליכה"
+                                title="מחיקת הליכה"
+                                aria-label="מחיקת הליכה"
                                 className="p-1 text-muted-foreground hover:text-destructive transition-colors"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -2181,7 +2181,7 @@ export default function AdminUsers() {
               }}
             >
               <Trash2 className="h-4 w-4 ml-1" />
-              מחק הליכה
+              מחיקת הליכה
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -110,7 +110,7 @@ export function AppHeader() {
         title="להתנתק?"
         icon={LogOut}
         tone="danger"
-        description="הנתונים שלך שמורים. אפשר להתחבר שוב בכל רגע."
+        description="הנתונים שלכם שמורים. אפשר להתחבר שוב בכל רגע."
       >
         <SheetActions>
           <Button variant="secondary" onClick={() => setConfirmSignOut(false)}>ביטול</Button>

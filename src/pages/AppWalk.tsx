@@ -538,7 +538,7 @@ export default function AppWalk() {
               onClick={begin}
               className="mx-auto flex h-[clamp(84px,24vw,112px)] w-[clamp(84px,24vw,112px)] shrink-0 items-center justify-center rounded-full bg-primary text-[22px] font-bold text-primary-foreground disabled:opacity-40"
             >
-              התחל
+              התחלה
             </button>
             {quality !== 'good' && (
               <button type="button" onClick={begin} className="min-h-[44px] text-label font-semibold text-muted-foreground">

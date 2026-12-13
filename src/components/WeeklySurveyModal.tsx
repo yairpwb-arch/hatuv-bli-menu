@@ -291,7 +291,7 @@ export default function WeeklySurveyModal({ open, onClose, currentWeek }: Props)
       open={open}
       onOpenChange={(o) => !o && onClose()}
       title={`שאלון שבועי · שבוע ${currentWeek}`}
-      description={doneAlready ? undefined : '2–3 דקות, וזה עוזר לנו לכוון אותך'}
+      description={doneAlready ? undefined : '2–3 דקות, וזה עוזר לנו לכוון אתכם'}
     >
       {loading ? (
         <div className="flex justify-center py-12">

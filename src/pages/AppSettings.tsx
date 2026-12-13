@@ -509,7 +509,7 @@ export default function AppSettings() {
           {todayPlan?.noWindow && (
             <p className="flex items-start gap-2 bg-primary-tint px-4 py-3 text-label font-semibold text-primary-soft">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-              שעות השינה שלך לא משאירות חלון אכילה. כדאי לבדוק אותן
+              שעות השינה שלכם לא משאירות חלון אכילה. כדאי לבדוק אותן
             </p>
           )}
         </Group>
@@ -695,7 +695,7 @@ export default function AppSettings() {
         title="להתנתק?"
         icon={LogOut}
         tone="danger"
-        description="הנתונים שלך שמורים. אפשר להתחבר שוב בכל רגע."
+        description="הנתונים שלכם שמורים. אפשר להתחבר שוב בכל רגע."
       >
         <SheetActions>
           <Button variant="secondary" onClick={() => setConfirmSignOut(false)}>ביטול</Button>
@@ -709,7 +709,7 @@ export default function AppSettings() {
           <p>המחיקה סופית ולא ניתן לשחזר. יימחקו:</p>
           <ul className="list-disc space-y-1 pr-5">
             <li>הפרופיל, השקילות והמדידות</li>
-            <li>התמונות שהעלית</li>
+            <li>התמונות שהעליתם</li>
             <li>ההרגלים, הצעדים, האימונים והיומן</li>
             <li>תשובות השאלונים וההתקדמות בתכנים</li>
           </ul>

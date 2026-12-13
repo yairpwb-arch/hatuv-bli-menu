@@ -199,7 +199,7 @@ export default function AppCalendar() {
           e.source === 'activity'
             ? toast(`${e.title} · נרשם`, { description: 'אפשר לערוך או למחוק בהיסטוריה בדף האימונים' })
             : toast(`${e.title} · בוצע`, {
-                action: { label: 'בטל סימון', onClick: () => cal.unmarkDone(e) },
+                action: { label: 'ביטול הסימון', onClick: () => cal.unmarkDone(e) },
               })
         }
       />

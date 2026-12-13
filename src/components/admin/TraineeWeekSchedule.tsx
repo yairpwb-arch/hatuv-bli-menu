@@ -145,7 +145,7 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">הלו״ז השבועי של המתאמן</p>
           <p className="truncate text-xs text-muted-foreground">
-            {data ? `באיזה ימים שם אימונים והליכות · השבוע: ${workoutsCount} אימונים, ${walksCount} הליכות` : 'טוען…'}
+            {data ? `באילו ימים המתאמן קבע אימונים והליכות · השבוע: ${workoutsCount} אימונים, ${walksCount} הליכות` : 'טוען…'}
           </p>
         </div>
         <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />

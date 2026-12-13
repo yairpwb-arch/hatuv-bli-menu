@@ -93,7 +93,7 @@ export function DoneSheet({
           <Button onClick={onClose}>סגור</Button>
           {d?.canUndo ? (
             <Button variant="outline" disabled={busy} onClick={() => (d.sets ? setConfirm(true) : undo())}>
-              בטל סימון
+              ביטול הסימון
             </Button>
           ) : (
             <span />
@@ -108,12 +108,12 @@ export function DoneSheet({
         top
         tone="danger"
         title="לבטל את הסימון?"
-        description="הסטים שתיעדת באימון הזה יימחקו מההיסטוריה."
+        description="הסטים שתיעדתם באימון הזה יימחקו מההיסטוריה."
       >
         <SheetActions>
           <Button variant="secondary" onClick={() => setConfirm(false)}>השאר</Button>
           <Button variant="destructive" disabled={busy} onClick={() => undo()}>
-            בטל סימון
+            ביטול הסימון
           </Button>
         </SheetActions>
       </BottomSheet>

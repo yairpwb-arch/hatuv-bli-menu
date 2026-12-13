@@ -212,7 +212,7 @@ export function ProgressReminder() {
         description={
           rows.length === 1 && rows[0].key === 'days'
             ? 'ככה הם נכנסים ליומן ומקבלים תזכורת בזמן.'
-            : 'ככה רואים את השינוי שלך, ונדע לכוון אותך נכון.'
+            : 'ככה רואים את השינוי שלכם, ונדע לכוון אתכם נכון.'
         }
       >
         <div className="space-y-3 pb-1">

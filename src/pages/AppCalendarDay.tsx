@@ -627,7 +627,7 @@ export default function AppCalendarDay() {
               </div>
               {(detail.locked || e.explanation || e.notes) && (
                 <p className="mb-4 text-body text-muted-foreground">
-                  {detail.locked ? 'השעה הזו נקבעת לפי שעות השינה שלך. אפשר לשנות אותה בהגדרות.' : e.explanation || e.notes}
+                  {detail.locked ? 'השעה הזו נקבעת לפי שעות השינה שלכם. אפשר לשנות אותה בהגדרות.' : e.explanation || e.notes}
                 </p>
               )}
 
