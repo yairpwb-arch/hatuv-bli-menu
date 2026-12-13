@@ -156,7 +156,8 @@ const TASKS = {
     'לכן לא בוחרים הרגלים לעבוד עליהם, לא מזכירים הרגל שלא הלך ולא שואלים על הרגלים ספציפיים: את זה עושים אחרי שהוא ממלא. ' +
     '1) משפט קצר וחם על השבוע. אפשר דבר אחד שבולט לטובה בנתונים (צעדים, אימון, הליכה), בלי רשימה של נתונים. ' +
     '2) העיקר: בקשה למלא עכשיו את השאלון השבועי באפליקציה (2 דקות), כי לפיו בוחרים יחד על מה עובדים בשבוע הבא. ' +
-    '{weight}',
+    '{weight} ' +
+    'לא כותבים "שבת שלום" ולא מאחלים שבת או סוף שבוע טוב: ברכת השבת נשלחת בהודעה נפרדת, מאוחר יותר.',
   days:
     'עוד לא נקבע לו יום קבוע בשבוע ל: {items}. הודעה טבעית וחמה, בלי אשמה: למה יום ושעה קבועים חשובים (כשזה קבוע, זה פשוט קורה), ' +
     'ובקשה לקבוע את זה עכשיו באפליקציה: במסך האימונים לוחצים "עריכת ימים", ובוחרים יום ושעה. מבקשים שיעדכן אותנו איזה יום בחר. שאלה אחת לכל היותר.',
@@ -168,8 +169,8 @@ const TASKS = {
     '4) שקילה: ירידה → מפרגנים עם המספר; עלייה או בלי שינוי → בלי דרמה, עם ההסבר על תנודות. ' +
     'שאר ההרגלים לא מוזכרים בכלל.',
   shabbat:
-    'הודעת "שבת שלום" קצרה וטבעית, כמו שמאמן כותב: "שבת שלום, תנוח ותן בראש 💪". {trend} ' +
-    'לא מציינים כמה ירד מתחילת התהליך ולא זורקים נתון שלא קשור. הודעה אחת, בלי שאלה.',
+    'רק ברכת "שבת שלום" קצרה וטבעית, כמו שמאמן כותב: "שבת שלום, תנוח טוב 🙏🏼". ' +
+    'בלי שום התייחסות להתקדמות, למשקל, לאימונים, לשאלון או לשבוע שעבר, גם אם כבר דיברתם או לא דיברתם עליהם השבוע. הודעה אחת, משפט אחד, בלי שאלה.',
 };
 
 /** What the client logged lately: the latest moment of any update, and today's activity. */
@@ -410,16 +411,12 @@ export async function proactive(db: SupabaseClient) {
       const { data: talk } = await db.from('whatsapp_messages').select('sender, text, created_at').eq('chat_id', g.chat_id).gte('created_at', todayAt('06:00', now).toISOString());
       const msgs = (talk ?? []) as Row[];
       const botJustTalked = msgs.some((m) => m.sender === 'bot' && new Date(m.created_at).getTime() > now.getTime() - 15 * MIN);
-      const saidAlready = msgs.some((m) => m.sender !== 'client' && /שבת שלום|חג שמח/.test(m.text ?? ''));
+      // Only one of us saying it counts: the bot's own Friday feedback never wishes Shabbat.
+      const saidAlready = msgs.some((m) => m.sender === 'coach' && /שבת שלום|חג שמח/.test(m.text ?? ''));
       if (!botJustTalked && !saidAlready) {
-        // Only this week's weight says something: down → well done; up / same → a nudge to improve.
-        const { change } = await weekData(db, g.user_id);
+        // Just the blessing: the week's progress is the Friday feedback's (and the survey's) job.
         kind = 'shabbat';
-        task = TASKS.shabbat.replace('{trend}', change == null
-          ? 'בלי להתייחס למשקל.'
-          : change < 0
-          ? `הוא ירד השבוע ${Math.abs(change)} ק"ג: אפשר להוסיף "כל הכבוד על ההתקדמות השבוע".`
-          : 'המשקל לא ירד השבוע: אפשר להוסיף משפט קצר ומעודד שבשבוע הבא משפרים (בלי דרמה ובלי מספרים).');
+        task = TASKS.shabbat;
         query = 'שבת שלום';
       }
     }
