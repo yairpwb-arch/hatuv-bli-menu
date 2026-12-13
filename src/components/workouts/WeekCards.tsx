@@ -54,7 +54,7 @@ export function WorkoutCard({
   time?: string;
   onTime?: () => void;
   /** This week's walk, joined to this workout: marked done together when the workout ends. */
-  walkLink?: { on: boolean; onToggle: () => void };
+  walkLink?: { on: boolean; onToggle: () => void; label?: string; onChange?: () => void };
   /** Joined: the walk comes first, in this card, and "התחל אימון" starts with it. */
   withWalk?: boolean;
 }) {
@@ -131,21 +131,19 @@ export function WorkoutCard({
       ) : null}
 
       {status === 'today' && walkLink && (
+        <div className={cn('overflow-hidden rounded-inner border transition-colors', walkLink.on ? 'border-primary bg-primary-tint' : 'border-border bg-card-inner')}>
         <button
           type="button"
           role="switch"
           aria-checked={walkLink.on}
           onClick={walkLink.onToggle}
-          className={cn(
-            'flex min-h-[52px] w-full items-center gap-3 rounded-inner border px-3 text-right transition-colors',
-            walkLink.on ? 'border-primary bg-primary-tint' : 'border-border bg-card-inner',
-          )}
+          className="flex min-h-[52px] w-full items-center gap-3 px-3 text-right"
         >
           <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-inner', walkLink.on ? 'bg-primary text-primary-foreground' : 'bg-card text-muted-foreground')}>
             <Link2 className="h-5 w-5" strokeWidth={2} aria-hidden />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-body font-semibold">{walkLink.on ? 'ההליכה מחוברת לאימון' : 'חיבור ההליכה לאימון'}</span>
+            <span className="block text-body font-semibold">{walkLink.on ? walkLink.label ?? 'ההליכה מחוברת לאימון' : 'חיבור ההליכה לאימון'}</span>
             <span className="block text-label text-muted-foreground">
               {walkLink.on ? 'קודם ההליכה, ומיד אחריה האימון. שניהם נספרים' : 'ההליכה של השבוע ואז האימון, בלחיצה אחת'}
             </span>
@@ -154,6 +152,12 @@ export function WorkoutCard({
             {walkLink.on && <Check className="h-4 w-4" strokeWidth={3} aria-hidden />}
           </span>
         </button>
+        {walkLink.on && walkLink.onChange && (
+          <button type="button" onClick={walkLink.onChange} className="min-h-[44px] w-full border-t border-primary/20 text-label font-semibold text-primary-soft">
+            בחירת הליכה אחרת לחיבור
+          </button>
+        )}
+        </div>
       )}
       {status === 'today' && (
         <PrimaryButton icon={Play} onClick={onStart} disabled={!exercises || exercises.length === 0}>התחל אימון</PrimaryButton>

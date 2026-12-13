@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { he } from 'date-fns/locale';
-import { CalendarDays, Check, ChevronLeft, Dumbbell, Footprints, Pencil } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, Dumbbell, Footprints, Link2, Pencil } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -236,17 +236,34 @@ export function WeekView({
   const sessionFor = (dayId: string, date: string) => sessions.find((s) => s.plan_day_id === dayId && localDay(s.completed_at) === date);
   const loggedAs = (type: 'walk' | 'workout', date: string) => plan.logs.some((l) => l.activity_type === type && l.completed_at === date);
 
+  // Which of this week's walks is joined to the workout (chosen in a sheet; kept for the week).
+  const targetKey = `walk-link-target:${userId}`;
+  const [linkTarget, setLinkTargetState] = useState<string | null>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(targetKey) ?? 'null') as { week: string; date: string } | null;
+      return v && v.week === plan.week[0] ? v.date : null;
+    } catch { return null; }
+  });
+  const setLinkTarget = (date: string | null) => {
+    setLinkTargetState(date);
+    try {
+      if (date) localStorage.setItem(targetKey, JSON.stringify({ week: plan.week[0], date }));
+      else localStorage.removeItem(targetKey);
+    } catch { /* private mode */ }
+  };
+
   // A walk done on another day of the week (e.g. joined to a workout) counts as the
-  // week's walk: each such walk covers the earliest planned walk still open.
+  // week's walk: it covers the walk that was joined (else the earliest one still open).
   const walkCover = useMemo(() => {
     const planned = plan.week.filter((d) => walksOn(new Date(`${d}T12:00:00`).getDay()).length > 0);
     const walkLogs = plan.logs.filter((l) => l.activity_type === 'walk').map((l) => l.completed_at);
     const extra = walkLogs.filter((d) => !planned.includes(d)).sort();
-    const open = planned.filter((d) => !walkLogs.includes(d)).sort();
+    let open = planned.filter((d) => !walkLogs.includes(d)).sort();
+    if (linkTarget && open.includes(linkTarget)) open = [linkTarget, ...open.filter((d) => d !== linkTarget)];
     const map = new Map<string, string>();
     open.forEach((d, i) => { if (extra[i]) map.set(d, extra[i]); });
     return map;
-  }, [plan.week, plan.logs, plan.walks]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plan.week, plan.logs, plan.walks, linkTarget]); // eslint-disable-line react-hooks/exhaustive-deps
   const walkDone = (date: string) => loggedAs('walk', date) || walkCover.has(date);
   // Planned walks this week still waiting (not done, not covered by another day's walk).
   const openWalks = plan.week.filter((d) => walksOn(new Date(`${d}T12:00:00`).getDay()).length > 0 && !walkDone(d));
@@ -256,20 +273,44 @@ export function WeekView({
   const [walkLinked, setWalkLinked] = useState(() => {
     try { return localStorage.getItem(linkKey) === '1'; } catch { return false; }
   });
-  const toggleWalkLink = () => {
-    selectionHaptic();
-    setWalkLinked((on) => {
-      try {
-        if (on) localStorage.removeItem(linkKey);
-        else localStorage.setItem(linkKey, '1');
-      } catch { /* private mode */ }
-      return !on;
-    });
+  const setLinked = (on: boolean) => {
+    setWalkLinked(on);
+    try {
+      if (on) localStorage.setItem(linkKey, '1');
+      else localStorage.removeItem(linkKey);
+    } catch { /* private mode */ }
   };
   // Offered while a walk of this week is still open and none was done today.
   const canLinkWalk = openWalks.length > 0 && !loggedAs('walk', today);
+  // The walk that's joined: today's own when it's still open (always), else the one chosen this week.
+  const todaysWalkOpen = openWalks.includes(today);
+  const joinedWalk = todaysWalkOpen ? today : linkTarget && openWalks.includes(linkTarget) ? linkTarget : null;
   // Joined today: one card (walk, then the workout) and one start button.
-  const joinedToday = canLinkWalk && walkLinked;
+  const joinedToday = canLinkWalk && walkLinked && !!joinedWalk;
+  const [pickWalk, setPickWalk] = useState(false);
+  const toggleWalkLink = () => {
+    selectionHaptic();
+    if (walkLinked && joinedWalk) {
+      setLinked(false);
+      setLinkTarget(null);
+      return;
+    }
+    // Today's walk is still open: that's the one, no question.
+    if (todaysWalkOpen) {
+      setLinked(true);
+      setLinkTarget(today);
+      return;
+    }
+    // Otherwise: which of the week's walks?
+    if (openWalks.length === 1) {
+      setLinked(true);
+      setLinkTarget(openWalks[0]);
+      return;
+    }
+    setPickWalk(true);
+  };
+  const walkDayLabel = (d: string) =>
+    `${d === today ? 'היום' : `יום ${WEEKDAY_SHORT[new Date(`${d}T12:00:00`).getDay()]}`} · ${format(new Date(`${d}T12:00:00`), 'd/M')}`;
 
   // Back from the joined walk (saved): its workout starts by itself, once.
   const exercisesReady = !!plan.exercisesByDay && Object.keys(plan.exercisesByDay).length > 0;
@@ -374,7 +415,12 @@ export function WeekView({
               }
               onStart(d, ex);
             }}
-            walkLink={selected === today && canLinkWalk ? { on: walkLinked, onToggle: toggleWalkLink } : undefined}
+            walkLink={selected === today && canLinkWalk ? {
+              on: walkLinked && !!joinedWalk,
+              onToggle: toggleWalkLink,
+              label: joinedWalk ? (joinedWalk === today ? 'ההליכה של היום מחוברת לאימון' : `ההליכה של ${walkDayLabel(joinedWalk)} מחוברת לאימון`) : undefined,
+              onChange: !todaysWalkOpen && openWalks.length > 1 ? () => setPickWalk(true) : undefined,
+            } : undefined}
             withWalk={selected === today && joinedToday}
             onManual={canUndo(selected) ? () => setManual({ kind: 'workout', day: selected, planDayId: d.id }) : undefined}
             onViewSummary={session ? () => setSummaryId(session.id) : undefined}
@@ -399,7 +445,7 @@ export function WeekView({
             note={
               !loggedAs('walk', selected) && walkCover.has(selected)
                 ? `בוצעה ביום ${WEEKDAY_SHORT[new Date(`${walkCover.get(selected)}T12:00:00`).getDay()]}`
-                : !walkDone(selected) && canLinkWalk && walkLinked && openWalks[0] === selected && selWorkouts.length > 0
+                : !walkDone(selected) && joinedToday && joinedWalk === selected && selected !== today
                 ? 'מחוברת לאימון של היום'
                 : undefined
             }
@@ -614,6 +660,35 @@ export function WeekView({
         weekday={selWd}
         onSave={saveTime}
       />
+      {/* Which of the week's walks goes with today's workout */}
+      <BottomSheet open={pickWalk} onOpenChange={setPickWalk} title="איזו הליכה מחברים לאימון?" icon={Link2}>
+        <div className="space-y-2 pb-[calc(var(--app-safe-bottom)+16px)]">
+          <p className="text-body text-muted-foreground">ההליכה שתבחרו תיעשה היום לפני האימון, ותיספר במקום ההליכה של אותו יום.</p>
+          {openWalks.map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => {
+                selectionHaptic();
+                setLinked(true);
+                setLinkTarget(d);
+                setPickWalk(false);
+              }}
+              className={cn(
+                'flex min-h-[52px] w-full items-center gap-3 rounded-inner border px-3 text-right',
+                joinedWalk === d ? 'border-primary bg-primary-tint' : 'border-border bg-card-inner',
+              )}
+            >
+              <Footprints className="h-5 w-5 shrink-0 text-success" strokeWidth={2} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-body font-semibold">הליכה · {walkDayLabel(d)}</span>
+                {d < today && <span className="block text-label text-muted-foreground">פוספסה, אפשר להשלים היום</span>}
+              </span>
+              {joinedWalk === d && <Check className="h-5 w-5 shrink-0 text-primary" strokeWidth={2.5} aria-hidden />}
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
       <BottomSheet
         open={!!removeWalk}
         onOpenChange={(o) => !o && setRemoveWalk(null)}
