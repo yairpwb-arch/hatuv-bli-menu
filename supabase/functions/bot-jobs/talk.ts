@@ -168,6 +168,9 @@ const TASKS = {
     '3) לכל אחד מהשניים: שאלה ספציפית אחת כדי להבין למה קשה לו בו (לפי מה שידוע מהשיחה, מהתיק ומהנתונים, לא "מה קשה לך?" כללי). עוד לא נותנים פתרון: בונים אותו איתו אחרי שהוא עונה. ' +
     '4) שקילה: ירידה → מפרגנים עם המספר; עלייה או בלי שינוי → בלי דרמה, עם ההסבר על תנודות. ' +
     'שאר ההרגלים לא מוזכרים בכלל.',
+  sick_followup:
+    'אתמול הלקוח כתב שהוא חולה או לא מרגיש טוב. שואלים בחום ובקצרה איך הוא מרגיש היום. בלי לחץ על אימונים, הליכה או אוכל, ' +
+    'בלי סימני אזהרה ובלי עצות רפואיות. הודעה אחת קצרה עם שאלה אחת.',
   shabbat:
     'רק ברכת "שבת שלום" קצרה וטבעית, כמו שמאמן כותב: "שבת שלום, תנוח טוב 🙏🏼". ' +
     'בלי שום התייחסות להתקדמות, למשקל, לאימונים, לשאלון או לשבוע שעבר, גם אם כבר דיברתם או לא דיברתם עליהם השבוע. הודעה אחת, משפט אחד, בלי שאלה.',
@@ -395,8 +398,23 @@ export async function proactive(db: SupabaseClient) {
     let extra: string | undefined;
     let query = '';
 
+    // Sick yesterday (the bot sent him to the "אני חולה" guide): the next morning, how is he feeling?
+    if (il.minutes >= 10 * 60 && il.minutes < 10 * 60 + 20 && !sentSince('checkin', 20 * HOUR)) {
+      const dayBefore = new Date(new Date(midnight).getTime() - 24 * HOUR).toISOString();
+      const [{ data: sick }, { data: wroteToday }] = await Promise.all([
+        db.from('whatsapp_messages').select('id').eq('chat_id', g.chat_id).eq('sender', 'bot')
+          .gte('created_at', dayBefore).lt('created_at', midnight).ilike('text', '%אני חולה%').limit(1),
+        db.from('whatsapp_messages').select('id').eq('chat_id', g.chat_id).eq('sender', 'client').gte('created_at', midnight).limit(1),
+      ]);
+      if ((sick ?? []).length && !(wroteToday ?? []).length) {
+        kind = 'checkin';
+        task = TASKS.sick_followup;
+        query = 'אני חולה, מה עושים';
+      }
+    }
+
     // Friday's feedback only for one who hasn't filled the survey: one who did got its review already.
-    if (nextCandles && at(new Date(nextCandles.getTime() - 150 * MIN)) && !sentSince('friday', 20 * HOUR) && !sentSince('survey', 36 * HOUR)) {
+    if (!kind && nextCandles && at(new Date(nextCandles.getTime() - 150 * MIN)) && !sentSince('friday', 20 * HOUR) && !sentSince('survey', 36 * HOUR)) {
       const w = await weekData(db, g.user_id);
       kind = 'friday';
       task = TASKS.friday.replace('{weight}', w.weighedToday
