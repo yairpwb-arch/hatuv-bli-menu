@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,7 @@ import {
 import { Plus, Pencil, Trash2, Play, Dumbbell, Search, X } from 'lucide-react';
 import { BunnyLoop } from '@/components/content/BunnyPlayer';
 import { EXERCISE_COLLECTION, exerciseTitle, listBunnyVideos } from '@/lib/bunny';
+import { BEGINNER_EXERCISES, EXERCISE_TYPES, POSTURES, exerciseType, postureOf, type ExerciseType, type Posture } from '@/lib/exerciseLabels';
 
 interface Exercise {
   id: string;
@@ -63,6 +64,9 @@ export default function AdminExercises() {
   const [form, setForm] = useState(emptyForm);
   const [preview, setPreview] = useState<Exercise | null>(null);
   const [search, setSearch] = useState('');
+  // The library's sections (gym, bodyweight… mobility by position).
+  const [type, setType] = useState<ExerciseType | null>(null);
+  const [posture, setPosture] = useState<Posture | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -95,8 +99,59 @@ export default function AdminExercises() {
     const hay = (e: Exercise) => [e.name, e.equipment ?? '', ...(e.muscle_groups ?? [])].join(' ').toLowerCase();
     return exercises
       .filter((e) => words.every((w) => hay(e).includes(w)))
+      .filter((e) => !type || exerciseType(e.equipment) === type)
+      .filter((e) => type !== 'mobility' || !posture || postureOf(e.name, e.description) === posture)
       .sort((a, b) => a.name.localeCompare(b.name, 'he'));
   })();
+
+  // Linking videos by name (the file is named after the exercise). Looks in the "Exercise"
+  // collection and, if a video isn't there, in the whole library. Runs by itself when the
+  // page opens, and again from the button.
+  //  - an exercise with no video gets the video with its exact name;
+  //  - an exercise whose video was re-uploaded under the same name (e.g. now filmed seated)
+  //    moves to the other video with that name, when there is exactly one.
+  const BEGINNER_NAMES = new Set(BEGINNER_EXERCISES.flatMap((g) => g.names));
+  const norm = (t: string) => t.normalize('NFC').replace(/\s+/g, ' ').trim();
+  const { data: libraryVideos = [] } = useQuery({
+    queryKey: ['bunny-all-videos'],
+    queryFn: () => listBunnyVideos(),
+    staleTime: 5 * 60_000,
+  });
+  const allVideos = [...videos, ...libraryVideos.filter((v) => !videos.some((x) => x.guid === v.guid))];
+  const sameName = (name: string) => allVideos.filter((v) => norm(exerciseTitle(v.title)) === norm(name));
+  const linkable = exercises.flatMap((e) => {
+    const matches = sameName(e.name);
+    if (!e.video_id) return matches.length ? [{ ex: e, video: matches[matches.length - 1] }] : [];
+    // Re-uploads are only followed for the beginners' list (filmed again in Dec 2026).
+    if (!BEGINNER_NAMES.has(e.name)) return [];
+    const others = matches.filter((v) => v.guid !== e.video_id);
+    const ownIsNamed = matches.some((v) => v.guid === e.video_id);
+    return ownIsNamed && others.length === 1 ? [{ ex: e, video: others[0] }] : [];
+  });
+
+  const [linking, setLinking] = useState(false);
+  const [autoLinked, setAutoLinked] = useState(false);
+  const linkVideosByName = async () => {
+    if (!linkable.length) return;
+    setLinking(true);
+    const done: string[] = [];
+    for (const { ex, video } of linkable) {
+      const { error } = await (supabase as any).from('exercises').update({ video_id: video.guid }).eq('id', ex.id);
+      if (!error) done.push(ex.name);
+    }
+    setLinking(false);
+    queryClient.invalidateQueries({ queryKey: ['admin-exercises'] });
+    toast({
+      title: 'סרטונים חוברו לתרגילים',
+      description: `${done.length} מתוך ${linkable.length}: ${done.join(', ')}`,
+    });
+  };
+  useEffect(() => {
+    if (autoLinked || !exercises.length || !videos.length || !libraryVideos.length) return;
+    setAutoLinked(true);
+    if (linkable.length) linkVideosByName();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exercises.length, videos.length, libraryVideos.length]);
 
   const openAdd = () => {
     setEditingExercise(null);
@@ -199,10 +254,18 @@ export default function AdminExercises() {
             {exercises.length} תרגילים בספרייה
           </p>
         </div>
-        <Button onClick={openAdd} className="gap-2">
-          <Plus className="h-4 w-4" />
-          הוסף תרגיל
-        </Button>
+        <div className="flex gap-2">
+          {linkable.length > 0 && (
+            <Button variant="secondary" onClick={() => linkVideosByName()} disabled={linking} className="gap-2">
+              <Play className="h-4 w-4" />
+              {linking ? 'מחברים…' : `חיבור ${linkable.length} סרטונים לפי שם`}
+            </Button>
+          )}
+          <Button onClick={openAdd} className="gap-2">
+            <Plus className="h-4 w-4" />
+            הוסף תרגיל
+          </Button>
+        </div>
       </div>
 
       {/* Search */}
@@ -221,7 +284,34 @@ export default function AdminExercises() {
           </button>
         )}
       </div>
-      {search && <p className="-mt-3 text-sm text-muted-foreground">{shown.length ? `נמצאו ${shown.length} תרגילים` : 'לא נמצא תרגיל כזה'}</p>}
+      {/* By type */}
+      <div className="flex flex-wrap gap-2">
+        {[{ value: null, label: 'כל הסוגים' }, ...EXERCISE_TYPES].map((t) => (
+          <button
+            key={t.value ?? 'all'}
+            type="button"
+            onClick={() => { setType(t.value); setPosture(null); }}
+            className={`rounded-full border px-3 py-1 text-sm ${type === t.value ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border text-muted-foreground'}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {type === 'mobility' && (
+        <div className="flex flex-wrap gap-2">
+          {[{ value: null, label: 'כל התנוחות' }, ...POSTURES].map((p) => (
+            <button
+              key={p.value ?? 'all'}
+              type="button"
+              onClick={() => setPosture(p.value)}
+              className={`rounded-full px-3 py-1 text-sm ${posture === p.value ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {(search || type) && <p className="-mt-3 text-sm text-muted-foreground">{shown.length ? `נמצאו ${shown.length} תרגילים` : 'לא נמצא תרגיל כזה'}</p>}
 
       {/* Grid */}
       {isLoading ? (

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SheetActions } from '@/components/ds';
 import { supabase } from '@/integrations/supabase/client';
-import { muscleTags } from '@/lib/exerciseLabels';
+import { EXERCISE_TYPES, POSTURES, exerciseType, muscleTags, postureOf, type ExerciseType, type Posture } from '@/lib/exerciseLabels';
 import type { Exercise } from '@/hooks/useWorkoutPlan';
 import { cn } from '@/lib/utils';
 
@@ -58,6 +58,9 @@ export function WorkoutBuilder({ userId, onRun, onPlan }: {
   const [mine, setMine] = useState<MyWorkout[]>([]);
   const [query, setQuery] = useState('');
   const [muscle, setMuscle] = useState<string | null>(null);
+  // The library's sections: gym, bodyweight… and mobility (by position).
+  const [type, setType] = useState<ExerciseType | null>(null);
+  const [posture, setPosture] = useState<Posture | null>(null);
   const [items, setItems] = useState<BuiltExercise[]>([]);
   const [name, setName] = useState('');
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -74,9 +77,13 @@ export function WorkoutBuilder({ userId, onRun, onPlan }: {
     })();
   }, [userId]);
 
-  const muscles = useMemo(() => [...new Set(library.flatMap((e) => muscleTags(e.muscle_groups)))].sort(), [library]);
-  const shown = library.filter(
-    (e) => (!query || e.name.includes(query.trim())) && (!muscle || muscleTags(e.muscle_groups).includes(muscle)),
+  const ofType = library.filter((e) => !type || exerciseType(e.equipment) === type);
+  const muscles = useMemo(() => [...new Set(ofType.flatMap((e) => muscleTags(e.muscle_groups)))].sort(), [library, type]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = ofType.filter(
+    (e) =>
+      (!query || e.name.includes(query.trim())) &&
+      (!muscle || muscleTags(e.muscle_groups).includes(muscle)) &&
+      (type !== 'mobility' || !posture || postureOf(e.name, e.description) === posture),
   );
   const chosen = new Set(items.map((i) => i.exercise.id));
 
@@ -215,6 +222,37 @@ export function WorkoutBuilder({ userId, onRun, onPlan }: {
             <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={2} aria-hidden />
             <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="חיפוש תרגיל" className="h-12 pr-9" />
           </div>
+          {/* By type: gym, bodyweight… mobility */}
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+            {[{ value: null, label: 'כל הסוגים' }, ...EXERCISE_TYPES].map((t) => (
+              <button
+                key={t.value ?? 'all'}
+                type="button"
+                onClick={() => {
+                  setType(t.value);
+                  setMuscle(null);
+                  setPosture(null);
+                }}
+                className={cn('h-9 shrink-0 rounded-pill border px-3 text-label font-semibold', type === t.value ? 'border-primary bg-primary-tint text-primary' : 'border-border text-muted-foreground')}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {type === 'mobility' && (
+            <div className="grid grid-cols-4 gap-2">
+              {[{ value: null, label: 'הכול' }, ...POSTURES].map((p) => (
+                <button
+                  key={p.value ?? 'all'}
+                  type="button"
+                  onClick={() => setPosture(p.value)}
+                  className={cn('h-9 rounded-pill text-label font-semibold', posture === p.value ? 'bg-primary text-primary-foreground' : 'bg-card-inner text-muted-foreground')}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
             {[null, ...muscles].map((m) => (
               <button

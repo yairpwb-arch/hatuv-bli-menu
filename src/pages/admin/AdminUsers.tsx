@@ -50,6 +50,7 @@ import { OnboardingAnswersTab } from '@/components/admin/OnboardingAnswersTab';
 import { BodyProgressSection } from '@/components/admin/BodyProgressSection';
 import { OwnActivitiesSection } from '@/components/admin/OwnActivitiesSection';
 import { paceLabel } from '@/lib/walkTrack';
+import { BEGINNER_EXERCISES } from '@/lib/exerciseLabels';
 import { TraineeWeekSchedule } from '@/components/admin/TraineeWeekSchedule';
 import { TraineePlanBot } from '@/components/admin/TraineePlanBot';
 import { BotTab, ClientDrawer, ClientHeader, DetailsTab, useClientHeader } from '@/components/admin/ClientPanel';
@@ -258,6 +259,13 @@ const EQUIP_CATEGORIES = [
       return l.includes('machine') || l.includes('cable') || l.includes('מכונה') ||
         l.includes('מכונות') || l.includes('כבל') || l.includes('פולי');
     },
+  },
+  {
+    // Everyday-movement basics. Picked straight from a fixed list (no body-area step).
+    id: 'beginners',
+    label: 'מתחילים: תנועה ביום יום',
+    icon: '🌱',
+    match: (_eq: string | null) => false,
   },
 ] as const;
 
@@ -1613,6 +1621,42 @@ export default function AdminUsers() {
                                       </button>
                                     ))}
                                   </div>
+                                </div>
+                              ) : exEquipFilter === 'beginners' ? (
+                                /* ── Beginners: fixed list by position ── */
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center gap-1 mb-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => { setExEquipFilter(null); setNewExForm(p => ({ ...p, exerciseId: '' })); }}
+                                      className="text-[11px] text-primary underline"
+                                    >
+                                      ← חזרה
+                                    </button>
+                                    <span className="text-[11px] text-muted-foreground">· מתחילים: תנועה ביום יום</span>
+                                  </div>
+                                  {BEGINNER_EXERCISES.map(group => (
+                                    <div key={group.posture} className="space-y-1">
+                                      <p className="text-[11px] text-muted-foreground font-medium">{group.label}</p>
+                                      <div className="flex flex-col gap-1">
+                                        {group.names.map(name => {
+                                          const ex = exerciseLibrary.find(e => e.name === name);
+                                          const selected = !!ex && newExForm.exerciseId === ex.id;
+                                          return (
+                                            <button
+                                              key={name}
+                                              type="button"
+                                              disabled={!ex}
+                                              onClick={() => ex && setNewExForm(p => ({ ...p, exerciseId: ex.id, useType: 'duration', repsMin: '30', rest: '15', sets: '2' }))}
+                                              className={`w-full px-3 py-1.5 rounded-lg text-xs font-medium text-right transition-colors ${selected ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-primary/20'} disabled:opacity-40 disabled:cursor-not-allowed`}
+                                            >
+                                              {name}{!ex && ' (עוד לא במאגר)'}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  ))}
                                 </div>
                               ) : !exMuscleFilter ? (
                                 /* ── Step 2: Muscle group ── */
