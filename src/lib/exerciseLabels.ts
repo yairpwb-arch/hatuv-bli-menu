@@ -83,7 +83,8 @@ export const POSTURES: { value: Posture; label: string }[] = [
 
 /** The mobility exercises whose position isn't in their name (as filmed). */
 const POSTURE_OF: Record<string, Posture> = {
-  'סיבובי כתפיים': 'standing', 'תנועות צוואר': 'standing', 'מתיחה מעל הראש עם מקל': 'standing',
+  // Filmed seated since 16.12.2026.
+  'סיבובי כתפיים': 'sitting', 'תנועות צוואר': 'sitting', 'מתיחה מעל הראש עם מקל': 'standing',
   'החזקה בסקוואט עמוק': 'standing', 'המתיחה הכי טובה בעולם': 'standing',
   'חתול-פרה': 'lying', 'תנוחת הילד': 'lying', 'ספר פתוח': 'lying', 'קוברה': 'lying',
   'מתיחת 90-90': 'sitting',
@@ -92,6 +93,11 @@ const POSTURE_OF: Record<string, Posture> = {
 /** A mobility exercise's position, from its name and how it's done. */
 export function postureOf(name: string, description?: string | null): Posture | null {
   if (POSTURE_OF[name]) return POSTURE_OF[name];
+  // A position written in the name wins over words in the description
+  // ("חתול-גמל בעמידה" leans on a chair, but it's done standing).
+  if (/בשכיבה/.test(name)) return 'lying';
+  if (/בישיבה/.test(name)) return 'sitting';
+  if (/בעמידה/.test(name)) return 'standing';
   const t = `${name} ${description ?? ''}`;
   if (/בשכיבה|שוכבים|על המיטה|על הגב|קוברה|תנוחת הילד/.test(t)) return 'lying';
   if (/בישיבה|יושבים|כיסא|90-90/.test(t)) return 'sitting';
