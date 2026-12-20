@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
@@ -35,7 +36,9 @@ import java.util.Locale
  * steps taken between the last reading before midnight and the first one
  * after), each reading adds only the increase since the previous reading to
  * the current day. A reboot is detected via the boot count, in which case the
- * whole new reading counts as new steps.
+ * new reading counts only if it is plausible for the time since boot (some
+ * phones keep the counter across a restart). Every reading is capped by the
+ * time that passed (200 steps a minute).
  *
  * Keeps a 14-day history and uploads any day whose count changed — hourly,
  * every few minutes while walking, and whenever the service (re)starts — via
@@ -51,6 +54,7 @@ class StepCounterService : Service(), SensorEventListener {
     private var currentDate = ""
     private var lastRaw = -1L
     private var lastBootCount = -1
+    private var lastReadAt = -1L      // wall clock of the previous reading
 
     @Volatile private var lastSyncTime = 0L
     private val handler = Handler(Looper.getMainLooper())
@@ -70,6 +74,7 @@ class StepCounterService : Service(), SensorEventListener {
         const val KEY_DATE            = "step_date"
         const val KEY_LAST_RAW        = "last_raw_total"
         const val KEY_LAST_BOOT       = "last_boot_count"
+        const val KEY_LAST_READ_AT    = "last_read_at"
         const val KEY_HISTORY         = "history_json"   // {"yyyy-MM-dd": steps}
         const val KEY_SYNCED          = "synced_json"    // {"yyyy-MM-dd": steps last uploaded}
         const val ACTION_STEP_UPDATE  = "com.hatovblitafrit.hatovblitafrit.STEP_UPDATE"
@@ -88,6 +93,9 @@ class StepCounterService : Service(), SensorEventListener {
         // A single reading can't plausibly add more than this; guards against a
         // garbage sensor value or a very long gap being dumped into one day.
         const val MAX_DELTA           = 30_000L
+        // Nobody walks faster than this; caps a reading by the time that passed.
+        const val MAX_STEPS_PER_MIN   = 200L
+        const val MIN_ALLOWANCE       = 300L
 
         fun dateString(date: Date): String =
             SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
@@ -109,6 +117,7 @@ class StepCounterService : Service(), SensorEventListener {
         dailySteps  = prefs.getInt(KEY_DAILY_STEPS, 0)
         lastRaw       = prefs.getLong(KEY_LAST_RAW, -1L)
         lastBootCount = prefs.getInt(KEY_LAST_BOOT, -1)
+        lastReadAt    = prefs.getLong(KEY_LAST_READ_AT, -1L)
         rollOverIfNewDay()
     }
 
@@ -153,16 +162,31 @@ class StepCounterService : Service(), SensorEventListener {
 
         val raw = event.values[0].toLong()
         val boot = currentBootCount()
-        val rebooted = boot != -1 && lastBootCount != -1 && boot != lastBootCount
+        val now = System.currentTimeMillis()
+
+        // The most steps that can really have been taken: since the previous reading,
+        // or — after a restart — since the phone came up.
+        fun allowance(ms: Long): Long = (ms / 60_000L) * MAX_STEPS_PER_MIN + MIN_ALLOWANCE
+        // No previous time (first run after this update): bound by the time since boot.
+        val sinceLast = if (lastReadAt > 0) now - lastReadAt else SystemClock.elapsedRealtime()
+        val sinceBoot = SystemClock.elapsedRealtime()
 
         val delta = when {
-            lastRaw < 0          -> 0L    // first reading ever — nothing to compare against
-            rebooted || raw < lastRaw -> raw   // sensor restarted from 0 at boot
-            else                 -> raw - lastRaw
+            lastRaw < 0 -> 0L                                   // first reading ever
+            raw >= lastRaw -> {
+                // Same counter (also on phones whose counter survives a restart):
+                // only the increase, and no more than could be walked in that time.
+                minOf(raw - lastRaw, allowance(sinceLast))
+            }
+            // The counter went back: it restarted at boot. Count it only if it's
+            // plausible for the time since boot; a value that isn't is an old total.
+            raw <= allowance(sinceBoot) -> raw
+            else -> 0L
         }.coerceIn(0L, MAX_DELTA)
 
         lastRaw = raw
         lastBootCount = boot
+        lastReadAt = now
 
         val changedDay = rollOverIfNewDay()
         dailySteps += delta.toInt()
@@ -230,6 +254,7 @@ class StepCounterService : Service(), SensorEventListener {
             putString(KEY_DATE, currentDate)
             putLong(KEY_LAST_RAW, lastRaw)
             putInt(KEY_LAST_BOOT, lastBootCount)
+            putLong(KEY_LAST_READ_AT, lastReadAt)
             apply()
         }
     }
