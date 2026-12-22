@@ -113,6 +113,8 @@ interface HeaderData {
   lastWeighIn: string | null;
   lastMessage: { at: string; sender: string } | null;
   workoutsThisWeek: number;
+  /** Planned a week: each active workout times how many times a week it's done (null = no plan). */
+  workoutsPlanned: number | null;
   walksThisWeek: number;
   part: number | null;
   group: GroupRow | null;
@@ -129,7 +131,7 @@ export function useClientHeader(user: PanelUser | null, refreshKey: number) {
     (async () => {
       const weekStart = startOfWeek(new Date(), { weekStartsOn: 0 });
       const day = dayOf(user.start_date) ?? 0;
-      const [weights, group, sessions, acts, content, walkActs, walkTicks] = await Promise.all([
+      const [weights, group, sessions, acts, content, walkActs, walkTicks, planned] = await Promise.all([
         db.from('weight_log').select('weight, recorded_at').eq('user_id', user.id).order('recorded_at', { ascending: true }),
         db.from('whatsapp_groups').select('chat_id, name, user_id, bot_enabled, draft_mode').eq('user_id', user.id).maybeSingle(),
         db.from('workout_session_logs').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('completed_at', weekStart.toISOString()),
@@ -139,6 +141,15 @@ export function useClientHeader(user: PanelUser | null, refreshKey: number) {
         // Walks: logged as activities (GPS / by hand), or ticked as the plan's walk.
         db.from('activities').select('day').eq('user_id', user.id).eq('status', 'done').in('kind', ['walk', 'hike']).gte('started_at', weekStart.toISOString()),
         db.from('activity_log').select('completed_at').eq('user_id', user.id).eq('activity_type', 'walk').gte('completed_at', ymd(weekStart)),
+        // How many workouts a week the plan asks for (a workout can be done several times a week).
+        db.from('user_workout_assignments').select('plan_id').eq('user_id', user.id).eq('is_active', true).maybeSingle()
+          .then(async (r: { data: { plan_id: string } | null }) => {
+            if (!r.data?.plan_id) return null;
+            const { data: rows } = await db.from('workout_plan_days').select('*').eq('plan_id', r.data.plan_id);
+            return ((rows ?? []) as { is_active?: boolean; times_per_week?: number }[])
+              .filter((d) => d.is_active !== false)
+              .reduce((n, d) => n + Math.min(7, Math.max(1, d.times_per_week ?? 1)), 0);
+          }),
       ]);
       const w = (weights.data ?? []) as { weight: number; recorded_at: string }[];
       const g = (group.data ?? null) as GroupRow | null;
@@ -171,6 +182,7 @@ export function useClientHeader(user: PanelUser | null, refreshKey: number) {
         lastWeighIn: w[w.length - 1]?.recorded_at ?? null,
         lastMessage,
         workoutsThisWeek: (sessions.count ?? 0) + (acts.count ?? 0),
+        workoutsPlanned: (planned as number | null) || null,
         // A walk both logged and ticked counts once (per day).
         walksThisWeek: (() => {
           const logged = ((walkActs.data ?? []) as { day: string }[]).map((a) => a.day);
@@ -283,7 +295,11 @@ export function ClientHeader({ user, data, onClose }: { user: PanelUser; data: H
           value={
             data ? (
               <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-primary-soft">{data.workoutsThisWeek === 1 ? 'אימון אחד' : `${data.workoutsThisWeek} אימונים`}</span>
+                <span className="text-primary-soft">
+                  {data.workoutsPlanned
+                    ? `${data.workoutsThisWeek} מתוך ${data.workoutsPlanned} אימונים`
+                    : data.workoutsThisWeek === 1 ? 'אימון אחד' : `${data.workoutsThisWeek} אימונים`}
+                </span>
                 <span className="text-success">{data.walksThisWeek === 1 ? 'הליכה אחת' : `${data.walksThisWeek} הליכות`}</span>
               </span>
             ) : '—'

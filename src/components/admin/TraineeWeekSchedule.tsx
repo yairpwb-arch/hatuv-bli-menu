@@ -5,7 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { placementFor, type Placement } from '@/hooks/usePlacements';
 import { cn } from '@/lib/utils';
 import { kindInfo, tallyType } from '@/lib/activityKinds';
-import { expandSchedule, type ScheduleRow } from '@/lib/workoutSchedule';
+import { daysByWorkout, expandSchedule, timesPerWeek, type ScheduleRow } from '@/lib/workoutSchedule';
 
 // These tables aren't all in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,7 +55,7 @@ interface Data {
  * each plan workout and walk, plus what they added to the calendar themselves.
  * Read-only, a week at a time. Orange = the plan, green = walks, blue = their own.
  */
-export function TraineeWeekSchedule({ userId, planDays }: { userId: string; planDays: { id: string; name: string; is_active?: boolean }[] }) {
+export function TraineeWeekSchedule({ userId, planDays }: { userId: string; planDays: { id: string; name: string; is_active?: boolean; times_per_week?: number }[] }) {
   const [open, setOpen] = useState(false);
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<Data | null>(null);
@@ -80,13 +80,17 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
         db.from('calendar_placements').select('item_key, scope, day, weekday, start_time, duration_min, valid_from, updated_at').eq('user_id', userId)
           .then((r: { data: (Placement & { updated_at?: string | null })[] | null }) => ({ list: (r.data ?? []).map((p) => ({ ...p, start_time: String(p.start_time).slice(0, 5) })) })),
         db.from('activity_log').select('activity_type, completed_at').eq('user_id', userId).gte('completed_at', from).lte('completed_at', to),
-        db.from('workout_session_logs').select('completed_at').eq('user_id', userId).gte('completed_at', startIso).lt('completed_at', endIso),
+        db.from('workout_session_logs').select('completed_at, plan_day_id').eq('user_id', userId).gte('completed_at', startIso).lt('completed_at', endIso),
         // What the trainee did by their own choice (a run, a workout they built, a GPS walk…).
         db.from('activities').select('id, kind, custom_name, day, started_at, duration_min, distance_m, session_id').eq('user_id', userId).eq('status', 'done').gte('day', from).lte('day', to),
       ]);
       if (gone) return;
       const done = new Set<string>(((log.data ?? []) as { activity_type: string; completed_at: string }[]).map((l) => `${l.activity_type}:${l.completed_at}`));
-      for (const s of (sessions.data ?? []) as { completed_at: string }[]) done.add(`workout:${dayKey(new Date(s.completed_at))}`);
+      for (const s of (sessions.data ?? []) as { completed_at: string; plan_day_id: string | null }[]) {
+        done.add(`workout:${dayKey(new Date(s.completed_at))}`);
+        // Which workout was done, so two workouts on one day are each marked by their own.
+        if (s.plan_day_id) done.add(`plan:${s.plan_day_id}:${dayKey(new Date(s.completed_at))}`);
+      }
       setData({
         // One per workout per day (a workout can be done several times a week).
         planned: expandSchedule((sched.data ?? []) as (ScheduleRow & { created_at: string; workout_plan_days: { name: string } | null })[]),
@@ -127,11 +131,14 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
       const items: Item[] = [];
       const dayActs = data.acts.filter((a) => a.day === key);
       const usedActs = new Set<string>();
-      for (const p of data.planned.filter((x) => x.weekday === wd)) {
+      const plannedToday = data.planned.filter((x) => x.weekday === wd);
+      for (const p of plannedToday) {
         items.push({
           key: `plan:${p.plan_day_id}`, kind: 'plan', workout: true,
           title: p.workout_plan_days?.name || 'אימון מהתוכנית',
-          time: timeOf(`workout:${p.plan_day_id}`), done: data.done.has(`workout:${key}`),
+          // Its own finished workout; a workout ticked for the day counts only when it's the day's only one.
+          time: timeOf(`workout:${p.plan_day_id}`),
+          done: data.done.has(`plan:${p.plan_day_id}:${key}`) || (plannedToday.length === 1 && data.done.has(`workout:${key}`)),
           changed: changeOf(`workout:${p.plan_day_id}`, `workout:${p.plan_day_id}`),
         });
       }
@@ -189,9 +196,12 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
   }, [data, days]);
 
   const today = dayKey(new Date());
-  const placedIds = new Set((data?.planned ?? []).map((p) => p.plan_day_id));
+  // A workout done several times a week needs that many days.
+  const daysOf = daysByWorkout(data?.planned ?? []);
   const unplaced = [
-    ...planDays.filter((d) => d.is_active !== false && !placedIds.has(d.id)).map((d) => d.name),
+    ...planDays
+      .filter((d) => d.is_active !== false && (daysOf.get(d.id)?.length ?? 0) < timesPerWeek(d))
+      .map((d) => (timesPerWeek(d) > 1 ? `${d.name} (${daysOf.get(d.id)?.length ?? 0} מתוך ${timesPerWeek(d)} ימים)` : d.name)),
     // Active walks without a day yet.
     ...(data?.walks ?? [])
       .filter((w) => w.day_of_week === null)
