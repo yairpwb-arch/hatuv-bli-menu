@@ -22,6 +22,8 @@ export interface WorkoutPlanDay {
   unlocks_with?: string | null;
   /** Switched off by a coach: out of the trainee's sight. */
   is_active?: boolean;
+  /** How many times a week (set by the coach, 1–7; 7 = every day, set by itself). */
+  times_per_week?: number;
 }
 
 export interface Exercise {

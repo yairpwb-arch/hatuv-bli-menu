@@ -38,7 +38,8 @@ export async function setTodayTimes(db: SupabaseClient, userId: string | null, t
   for (const t of times) {
     let keys: string[] = [];
     if (t.kind === 'workout') {
-      const { data } = await db.from('workout_day_schedule').select('plan_day_id').eq('user_id', userId).eq('weekday', weekday);
+      // The workout's first day, or one of its other days (done several times a week).
+      const { data } = await db.from('workout_day_schedule').select('plan_day_id').eq('user_id', userId).or(`weekday.eq.${weekday},extra_weekdays.cs.{${weekday}}`);
       keys = ((data ?? []) as Row[]).map((r) => `workout:${r.plan_day_id}`);
     } else {
       const { data } = await db.from('user_walking_schedule').select('id').eq('user_id', userId).eq('is_active', true).eq('day_of_week', weekday).limit(1);

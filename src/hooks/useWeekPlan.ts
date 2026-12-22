@@ -6,6 +6,7 @@ import type { WorkoutPlanDay, WorkoutPlanExercise } from '@/hooks/useWorkoutPlan
 import { useActivityUnlocks } from '@/hooks/useActivityUnlocks';
 import { deleteWorkoutSession, unmarkActivity } from '@/lib/activityMarks';
 import { CALENDAR_CHANGED } from '@/lib/localReminders';
+import { expandSchedule, rowFor, type ScheduleRow } from '@/lib/workoutSchedule';
 
 // These tables aren't all in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,8 +38,10 @@ export function useWeekPlan(userId: string | undefined, currentWeek: number, pla
     queryKey: ['workout-day-schedule', userId],
     enabled: !!userId,
     queryFn: async () => {
-      const { data } = await db.from('workout_day_schedule').select('plan_day_id, weekday').eq('user_id', userId);
-      return (data ?? []) as { plan_day_id: string; weekday: number }[];
+      // All columns: extra_weekdays may not exist yet on an older database.
+      const { data } = await db.from('workout_day_schedule').select('*').eq('user_id', userId);
+      // One entry per workout per day (a workout can be done several times a week).
+      return expandSchedule((data ?? []) as ScheduleRow[]).map((r) => ({ plan_day_id: r.plan_day_id, weekday: r.weekday }));
     },
   });
 
@@ -144,15 +147,11 @@ export function useWeekPlan(userId: string | undefined, currentWeek: number, pla
     return !error;
   };
 
-  /** Saves the weekday of every workout and walk at once (null = no day). */
-  const saveDays = async (workoutDays: Map<string, number | null>, walkDays: Map<string, number | null>) => {
+  /** Saves the days of every workout (all of them; none = no days) and walk (null = no day) at once. */
+  const saveDays = async (workoutDays: Map<string, number[]>, walkDays: Map<string, number | null>) => {
     if (!userId) return;
     await Promise.all([
-      ...Array.from(workoutDays.entries()).map(([planDayId, weekday]) =>
-        weekday === null
-          ? db.from('workout_day_schedule').delete().eq('user_id', userId).eq('plan_day_id', planDayId)
-          : db.from('workout_day_schedule').upsert({ user_id: userId, plan_day_id: planDayId, weekday }, { onConflict: 'user_id,plan_day_id' }),
-      ),
+      ...Array.from(workoutDays.entries()).map(([planDayId, days]) => saveWorkoutDays(db, userId, planDayId, days)),
       ...Array.from(walkDays.entries()).map(([id, day]) => db.from('user_walking_schedule').update({ day_of_week: day }).eq('id', id)),
     ]);
     await Promise.all([
@@ -180,4 +179,20 @@ export function useWeekPlan(userId: string | undefined, currentWeek: number, pla
     refreshMarks,
     saveDays,
   };
+}
+
+/** Saves one workout's days (several when it's done several times a week; none = no day). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function saveWorkoutDays(db: any, userId: string, planDayId: string, days: number[]): Promise<boolean> {
+  const row = rowFor(days);
+  if (!row) {
+    const { error } = await db.from('workout_day_schedule').delete().eq('user_id', userId).eq('plan_day_id', planDayId);
+    return !error;
+  }
+  const base = { user_id: userId, plan_day_id: planDayId, weekday: row.weekday };
+  let { error } = await db.from('workout_day_schedule').upsert({ ...base, extra_weekdays: row.extra_weekdays }, { onConflict: 'user_id,plan_day_id' });
+  // An older database without extra_weekdays: the first day at least.
+  if (error && /extra_weekdays/.test(error.message ?? '')) ({ error } = await db.from('workout_day_schedule').upsert(base, { onConflict: 'user_id,plan_day_id' }));
+  if (error) console.error('[week] save workout days failed:', error.message);
+  return !error;
 }

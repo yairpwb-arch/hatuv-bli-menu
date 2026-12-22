@@ -386,7 +386,7 @@ async function openActivities(userId: string) {
     supabase.from('program_content').select('id, unlocks').not('unlocks', 'is', null).is('archived_at', null),
     supabase.from('content_progress').select('content_id').eq('user_id', userId),
     supabase.from('user_workout_assignments').select('plan_id').eq('user_id', userId).eq('is_active', true).maybeSingle(),
-    supabase.from('workout_day_schedule').select('plan_day_id, weekday').eq('user_id', userId),
+    supabase.from('workout_day_schedule').select('*').eq('user_id', userId),
     supabase.from('user_walking_schedule').select('walk_number, day_of_week, is_active').eq('user_id', userId),
     supabase.from('calendar_placements').select('item_key, weekday, start_time, valid_from').eq('user_id', userId).eq('scope', 'weekday'),
   ]);
@@ -394,10 +394,11 @@ async function openActivities(userId: string) {
   const unlocked = new Set(((content.data ?? []) as any[]).filter((c) => watched.has(c.id)).map((c) => c.unlocks as string));
   const planId = (assignment.data as any)?.plan_id;
   const { data: dayRows } = planId
-    ? await supabase.from('workout_plan_days').select('id, name, unlocks_with, is_active').eq('plan_id', planId).neq('is_active', false)
+    ? await supabase.from('workout_plan_days').select('*').eq('plan_id', planId).neq('is_active', false)
     : { data: [] };
-  const days = ((dayRows ?? []) as any[]).filter((d) => !d.unlocks_with || unlocked.has(d.unlocks_with)) as { id: string; name: string }[];
-  const weekdayOf = new Map(((schedule.data ?? []) as any[]).map((r) => [r.plan_day_id as string, r.weekday as number]));
+  const days = ((dayRows ?? []) as any[]).filter((d) => !d.unlocks_with || unlocked.has(d.unlocks_with)) as { id: string; name: string; times_per_week?: number }[];
+  // A workout's days (several when it's done several times a week).
+  const weekdayOf = new Map(((schedule.data ?? []) as any[]).map((r) => [r.plan_day_id as string, [...new Set([r.weekday as number, ...((r.extra_weekdays ?? []) as number[])])]]));
   const walkRows = (walks.data ?? []) as any[];
   // A walk is open once its stage comes (the nightly public.ensure_walks adds its row) or its video
   // is watched; it's missing a day if it has none (and wasn't removed).
@@ -504,7 +505,7 @@ async function handleTick() {
     if (day >= 1 && prefOn('workout_walk') && (missingTime || eveTime)) {
       const acts = await openActivities(u.user_id);
       if (missingTime) {
-        const workoutsMissing = acts.days.filter((d) => !acts.weekdayOf.has(d.id)).length;
+        const workoutsMissing = acts.days.filter((d) => (acts.weekdayOf.get(d.id)?.length ?? 0) < Math.min(7, Math.max(1, d.times_per_week ?? 1))).length;
         const parts = [
           workoutsMissing ? (workoutsMissing === 1 ? 'אימון אחד' : `${workoutsMissing} אימונים`) : '',
           acts.walksMissing ? (acts.walksMissing === 1 ? 'הליכה אחת' : `${acts.walksMissing} הליכות`) : '',
@@ -517,7 +518,7 @@ async function handleTick() {
         const tomorrow = new Date(`${now.date}T12:00:00Z`);
         tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
         const tomorrowYmd = tomorrow.toISOString().slice(0, 10);
-        const due = acts.days.filter((d) => acts.weekdayOf.get(d.id) === tomorrowWd);
+        const due = acts.days.filter((d) => acts.weekdayOf.get(d.id)?.includes(tomorrowWd));
         if (due.length) {
           const d = due[0];
           const time = acts.timeOf(d.id, tomorrowWd, tomorrowYmd);

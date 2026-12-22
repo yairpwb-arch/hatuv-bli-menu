@@ -5,6 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { placementFor, type Placement } from '@/hooks/usePlacements';
 import { cn } from '@/lib/utils';
 import { kindInfo, tallyType } from '@/lib/activityKinds';
+import { expandSchedule, type ScheduleRow } from '@/lib/workoutSchedule';
 
 // These tables aren't all in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -72,7 +73,7 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
       const startIso = new Date(`${from}T00:00:00`).toISOString();
       const endIso = addDays(new Date(`${to}T00:00:00`), 1).toISOString();
       const [sched, walks, events, placed, log, sessions, acts] = await Promise.all([
-        db.from('workout_day_schedule').select('plan_day_id, weekday, created_at, workout_plan_days(name)').eq('user_id', userId),
+        db.from('workout_day_schedule').select('*, workout_plan_days(name)').eq('user_id', userId),
         db.from('user_walking_schedule').select('walk_number, day_of_week, created_at').eq('user_id', userId).eq('is_active', true),
         // Moved / done copies of a repeating item (parent_id set) too: they show where they really are.
         db.from('calendar_events').select('*').eq('user_id', userId).in('type', ['walk', 'workout']).lt('starts_at', endIso),
@@ -87,7 +88,8 @@ export function TraineeWeekSchedule({ userId, planDays }: { userId: string; plan
       const done = new Set<string>(((log.data ?? []) as { activity_type: string; completed_at: string }[]).map((l) => `${l.activity_type}:${l.completed_at}`));
       for (const s of (sessions.data ?? []) as { completed_at: string }[]) done.add(`workout:${dayKey(new Date(s.completed_at))}`);
       setData({
-        planned: sched.data ?? [],
+        // One per workout per day (a workout can be done several times a week).
+        planned: expandSchedule((sched.data ?? []) as (ScheduleRow & { created_at: string; workout_plan_days: { name: string } | null })[]),
         walks: walks.data ?? [],
         events: events.data ?? [],
         placements: placed.list,

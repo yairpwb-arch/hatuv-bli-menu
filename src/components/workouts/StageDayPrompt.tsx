@@ -11,6 +11,8 @@ export interface PendingDay {
   name: string;
   /** Weekdays already taken by the same kind: not two walks (or workouts) on one day. */
   taken: number[];
+  /** A workout done several times a week: days picked so far out of how many. */
+  progress?: { have: number; total: number };
 }
 
 /**
@@ -23,7 +25,8 @@ export function StageDayPrompt({ pending, onSave }: { pending: PendingDay | null
   const [weekday, setWeekday] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => setWeekday(null), [pending?.id]);
+  useEffect(() => setWeekday(null), [pending?.id, pending?.progress?.have]);
+  const many = pending?.kind === 'workout' && (pending.progress?.total ?? 1) > 1;
 
   const open = !!pending && !dismissed.includes(pending.id);
 
@@ -34,9 +37,20 @@ export function StageDayPrompt({ pending, onSave }: { pending: PendingDay | null
         if (!o && pending) setDismissed((d) => [...d, pending.id]);
       }}
       title={pending?.kind === 'workout' ? `האימון שלך מוכן: ${pending.name}` : `נפתחה לך ${pending?.name ?? 'הליכה'}`}
-      description={pending?.kind === 'workout' ? 'באיזה יום בשבוע תעשו אותו?' : 'באיזה יום בשבוע תלכו?'}
+      description={
+        many
+          ? `את האימון הזה עושים ${pending!.progress!.total} פעמים בשבוע. בחרו יום ${pending!.progress!.have + 1} מתוך ${pending!.progress!.total}.`
+          : pending?.kind === 'workout'
+          ? 'באיזה יום בשבוע תעשו אותו?'
+          : 'באיזה יום בשבוע תלכו?'
+      }
     >
       <div className="space-y-5 pb-2">
+        {many && (
+          <div className="rounded-inner border border-primary/40 bg-primary-tint px-3 py-2 text-center text-body font-bold text-primary-soft">
+            {pending!.progress!.total} פעמים בשבוע · נבחרו {pending!.progress!.have} מתוך {pending!.progress!.total}
+          </div>
+        )}
         <div role="radiogroup" aria-label="יום בשבוע" className="grid grid-cols-7 gap-1.5">
           {WEEKDAY_SHORT.map((d, wd) => {
             const isTaken = pending?.taken.includes(wd);

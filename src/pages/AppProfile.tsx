@@ -25,6 +25,7 @@ import { opensIn } from '@/lib/hebrewDays';
 import { useStepGoal } from '@/hooks/useStepGoal';
 import { formatKg, formatNumber } from '@/components/progress/format';
 import { cn } from '@/lib/utils';
+import { expandSchedule, type ScheduleRow } from '@/lib/workoutSchedule';
 
 interface ProfileRow {
   full_name: string | null;
@@ -106,7 +107,7 @@ export default function AppProfile() {
         .maybeSingle(),
       supabase.from('program_content').select('id, title, unlock_day, part_number').filter('archived_at', 'is', null).order('unlock_day', { ascending: true }),
       supabase.from('content_progress').select('content_id').eq('user_id', user.id),
-      db.from('workout_day_schedule').select('weekday').eq('user_id', user.id),
+      db.from('workout_day_schedule').select('*').eq('user_id', user.id),
       db.from('user_walking_schedule').select('day_of_week').eq('user_id', user.id).eq('is_active', true).not('day_of_week', 'is', null),
     ]);
 
@@ -127,7 +128,7 @@ export default function AppProfile() {
     const next = content.find((c) => c.unlock_day > contentDay);
     setNextUnlock(next ? { title: next.title, days: next.unlock_day - contentDay } : null);
 
-    setPlan({ workoutDays: (workoutRes.data || []).length, walkDays: (walkRes.data || []).length });
+    setPlan({ workoutDays: expandSchedule((workoutRes.data || []) as ScheduleRow[]).length, walkDays: (walkRes.data || []).length });
     setIsLoading(false);
   }, [user, contentDay]);
 

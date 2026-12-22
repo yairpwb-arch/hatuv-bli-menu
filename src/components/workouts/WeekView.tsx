@@ -25,6 +25,7 @@ import { ManualDone, ManualDoneSheet } from './ManualDoneSheet';
 import { DoneDetails, DoneSheet } from './DoneSheet';
 import { cn } from '@/lib/utils';
 import { EditDaysDialog } from './EditDaysDialog';
+import { daysByWorkout, timesPerWeek } from '@/lib/workoutSchedule';
 import { SessionSummaryDialog } from './SessionSummaryDialog';
 import { queueWorkoutAfterWalk, takeReadyWorkout } from '@/lib/walkThenWorkout';
 import { DayStatus, OwnPlanCard, WEEKDAY_SHORT, WalkCard, WorkoutCard } from './WeekCards';
@@ -171,10 +172,11 @@ export function WeekView({
     });
   };
 
-  const weekdayOf = new Map(plan.schedule.map((r) => [r.plan_day_id, r.weekday]));
-  const daysOn = (wd: number) => planDays.filter((d) => weekdayOf.get(d.id) === wd);
+  // A workout can be done several times a week: it has that many days.
+  const daysOf = daysByWorkout(plan.schedule);
+  const daysOn = (wd: number) => planDays.filter((d) => daysOf.get(d.id)?.includes(wd));
   const walksOn = (wd: number) => plan.walks.filter((w) => w.day_of_week === wd);
-  const unscheduled = planDays.filter((d) => !weekdayOf.has(d.id));
+  const unscheduled = planDays.filter((d) => (daysOf.get(d.id)?.length ?? 0) < timesPerWeek(d));
 
   // A walk or workout with no weekday yet (just opened by a video, or open from the
   // start): ask for one, walks first, so it's in the calendar and gets its reminder.
@@ -194,8 +196,14 @@ export function WeekView({
         kind: 'workout',
         id: pendingWorkout.id,
         name: pendingWorkout.name,
-        // One workout a day, and a rest day between workouts when the week has room (up to 3).
-        taken: plan.schedule.flatMap((r) => (planDays.length <= 3 ? [(r.weekday + 6) % 7, r.weekday, (r.weekday + 1) % 7] : [r.weekday])),
+        // Not twice on one day; two workouts on a day only when one is done several times a week.
+        taken: [
+          ...(daysOf.get(pendingWorkout.id) ?? []),
+          ...(timesPerWeek(pendingWorkout) > 1
+            ? []
+            : planDays.filter((d) => d.id !== pendingWorkout.id && timesPerWeek(d) === 1).flatMap((d) => daysOf.get(d.id) ?? [])),
+        ],
+        progress: { have: daysOf.get(pendingWorkout.id)?.length ?? 0, total: timesPerWeek(pendingWorkout) },
       }
     : null;
   const nothingOpenYet = !plan.isLoading && planDays.length === 0 && plan.walks.length === 0 && plan.removedWalks.length === 0;
@@ -798,7 +806,8 @@ export function WeekView({
         pending={pendingDay}
         onSave={async (p, weekday) => {
           await plan.saveDays(
-            new Map(p.kind === 'workout' ? [[p.id, weekday]] : []),
+            // A workout's day is added to the ones it already has.
+            new Map(p.kind === 'workout' ? [[p.id, [...(daysOf.get(p.id) ?? []), weekday]]] : []),
             new Map(p.kind === 'walk' ? [[p.id, weekday]] : []),
           );
           // Its first day gets the base time, unless that day already has a fixed one.

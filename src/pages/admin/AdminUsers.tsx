@@ -51,6 +51,7 @@ import { BodyProgressSection } from '@/components/admin/BodyProgressSection';
 import { OwnActivitiesSection } from '@/components/admin/OwnActivitiesSection';
 import { paceLabel } from '@/lib/walkTrack';
 import { BEGINNER_EXERCISES } from '@/lib/exerciseLabels';
+import { WorkoutFrequency } from '@/components/admin/WorkoutFrequency';
 import { TraineeWeekSchedule } from '@/components/admin/TraineeWeekSchedule';
 import { TraineePlanBot } from '@/components/admin/TraineePlanBot';
 import { BotTab, ClientDrawer, ClientHeader, DetailsTab, useClientHeader } from '@/components/admin/ClientPanel';
@@ -102,6 +103,8 @@ interface WorkoutPlanDay {
   unlocks_with?: string | null;
   /** Switched off: hidden from the trainee (the column may be missing on an older database). */
   is_active?: boolean;
+  /** How many times a week (1–7). */
+  times_per_week?: number;
 }
 
 interface Exercise {
@@ -1575,6 +1578,16 @@ export default function AdminUsers() {
                           {expandedDays.has(day.id) ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                         </div>
                       </div>
+
+                      {/* How many times a week, and the trainee's days */}
+                      {editingUser && day.is_active !== false && (
+                        <WorkoutFrequency
+                          userId={editingUser.id}
+                          planDayId={day.id}
+                          times={day.times_per_week ?? 1}
+                          onTimes={n => setPlanDays(prev => prev.map(d => (d.id === day.id ? { ...d, times_per_week: n } : d)))}
+                        />
+                      )}
 
                       {/* Day exercises */}
                       {expandedDays.has(day.id) && (

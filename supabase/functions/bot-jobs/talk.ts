@@ -199,7 +199,8 @@ async function lastUpdate(db: SupabaseClient, chatId: string, userId: string) {
 async function todaysPlan(db: SupabaseClient, userId: string) {
   const il = israel();
   const [sched, walks, placed] = await Promise.all([
-    db.from('workout_day_schedule').select('plan_day_id, workout_plan_days(name)').eq('user_id', userId).eq('weekday', il.weekday),
+    // Its first day, or one of its other days (a workout done several times a week).
+    db.from('workout_day_schedule').select('plan_day_id, workout_plan_days(name)').eq('user_id', userId).or(`weekday.eq.${il.weekday},extra_weekdays.cs.{${il.weekday}}`),
     db.from('user_walking_schedule').select('id').eq('user_id', userId).eq('is_active', true).eq('day_of_week', il.weekday),
     db.from('calendar_placements').select('item_key, scope, day, weekday, start_time, valid_from').eq('user_id', userId),
   ]);

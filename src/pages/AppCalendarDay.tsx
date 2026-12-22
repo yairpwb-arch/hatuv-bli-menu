@@ -15,6 +15,7 @@ import { savePlacements } from '@/hooks/usePlacements';
 import { selectionHaptic, tapHaptic } from '@/lib/native';
 import { cn } from '@/lib/utils';
 import { eatStyle } from '@/lib/eventStyle';
+import { expandSchedule, type ScheduleRow } from '@/lib/workoutSchedule';
 
 const PX_PER_MIN = 1.6; // the default zoom: a 30-minute row = 48px
 // Pinch to zoom: from about 13 hours on a phone screen to an hour and a half.
@@ -264,8 +265,8 @@ export default function AppCalendarDay() {
       return days.length ? days : [day.getDay()];
     }
     const planDayId = ev.itemKey?.split(':')[1];
-    const { data } = await db.from('workout_day_schedule').select('weekday').eq('user_id', user!.id).eq('plan_day_id', planDayId);
-    const days = ((data ?? []) as { weekday: number }[]).map((r) => r.weekday);
+    const { data } = await db.from('workout_day_schedule').select('*').eq('user_id', user!.id).eq('plan_day_id', planDayId);
+    const days = expandSchedule((data ?? []) as ScheduleRow[]).map((r) => r.weekday);
     return days.length ? days : [day.getDay()];
   };
 

@@ -9,6 +9,7 @@ import { fetchPlacements, placementFor, savePlacements } from '@/hooks/usePlacem
 import { CALENDAR_CHANGED } from '@/lib/localReminders';
 import { toMinutes } from '@/lib/sleepSchedule';
 import { bedtimeOf, scheduleOn, sleepEventKey, wakeEventKey, wakeOf } from '@/lib/sleepSchedule';
+import { expandSchedule, type ScheduleRow } from '@/lib/workoutSchedule';
 
 /** 'wake' is only the generated wake-up moment; it's not offered in the editor. */
 /** 'wake' / 'eat_start' / 'eat_stop' are generated moments; they're not offered in the editor. */
@@ -152,7 +153,7 @@ export function useCalendar(userId: string | undefined, from: Date, to: Date) {
         .eq('user_id', userId)
         .not('repeat_rule', 'is', null)
         .lt('starts_at', endExclusive.toISOString()),
-      db.from('workout_day_schedule').select('weekday, plan_day_id, workout_plan_days(name)').eq('user_id', userId),
+      db.from('workout_day_schedule').select('*, workout_plan_days(name)').eq('user_id', userId),
       supabase
         .from('user_activity_schedule')
         .select('day_of_week, activity_type')
@@ -267,7 +268,8 @@ export function useCalendar(userId: string | undefined, from: Date, to: Date) {
       }
     }
 
-    const workouts = (workoutRes.data || []) as { weekday: number; plan_day_id: string; workout_plan_days: { name: string } | null }[];
+    // One per workout per day (a workout can be done several times a week).
+    const workouts = expandSchedule((workoutRes.data || []) as (ScheduleRow & { workout_plan_days: { name: string } | null })[]);
     const walkDays = new Set<number>([
       ...(walkRes.data || []).map((w) => w.day_of_week),
       ...((walkScheduleRes.data || []) as { day_of_week: number }[]).map((w) => w.day_of_week),

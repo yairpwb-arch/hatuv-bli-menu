@@ -99,7 +99,7 @@ async function clientContext(db: SupabaseClient, userId: string | null, day: num
     db.from('steps_log').select('date, steps').eq('user_id', userId).gte('date', daysAgo(7)).order('date'),
     db.from('activities').select('kind, custom_name, day, duration_min, status').eq('user_id', userId).gte('day', daysAgo(10)).order('day'),
     db.from('weekly_checkin').select('week_number, answers').eq('user_id', userId).order('week_number', { ascending: false }).limit(4),
-    db.from('workout_day_schedule').select('plan_day_id, weekday, workout_plan_days(name)').eq('user_id', userId),
+    db.from('workout_day_schedule').select('*, workout_plan_days(name)').eq('user_id', userId),
     db.from('user_walking_schedule').select('day_of_week, is_active').eq('user_id', userId),
     db.from('body_measurements').select('measured_at, arm_cm, chest_cm, waist_cm, belly_cm').eq('user_id', userId).order('measured_at'),
     db.from('transformation_photos').select('taken_at, photo_type').eq('user_id', userId).order('taken_at'),
@@ -133,7 +133,8 @@ async function clientContext(db: SupabaseClient, userId: string | null, day: num
   if (st.length) lines.push('צעדים (7 ימים): ' + st.map((s) => `${s.date.slice(5)} ${s.steps}`).join(', ') + '.');
   const ac = ((acts.data ?? []) as Row[]).filter((a) => a.status === 'done');
   if (ac.length) lines.push('פעילויות שבוצעו (10 ימים): ' + ac.map((a) => `${a.day.slice(5)} ${a.custom_name ?? a.kind}${a.duration_min ? ` ${a.duration_min} דק'` : ''}`).join(', ') + '.');
-  const sch = (schedule.data ?? []) as Row[];
+  // A workout can be done several times a week: one entry per day.
+  const sch = ((schedule.data ?? []) as Row[]).flatMap((r) => [...new Set([r.weekday, ...((r.extra_weekdays ?? []) as number[])])].map((weekday) => ({ ...r, weekday })));
   const wk = ((walks.data ?? []) as Row[]).filter((w) => w.is_active && w.day_of_week != null);
   if (sch.length || wk.length) {
     lines.push('לו"ז קבוע: ' + [

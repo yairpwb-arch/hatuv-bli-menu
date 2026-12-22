@@ -14,6 +14,7 @@ import { MEASUREMENTS_CHANGED, MeasurementsSheet, PHOTOS_CHANGED } from '@/compo
 import { isMeasureDue, useMeasurements } from '@/hooks/useMeasurements';
 import { successHaptic } from '@/lib/native';
 import { WEIGHT_CHANGED, saveDayWeight } from '@/lib/weightLog';
+import { daysByWorkout, timesPerWeek, type ScheduleRow } from '@/lib/workoutSchedule';
 
 // body_measurements / body_photos aren't in the generated types yet.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,25 +44,26 @@ function weighInDay(now = new Date()): string {
 }
 
 /** What's open but has no weekday yet: plan workouts (already unlocked) and active walks whose stage has come. */
-async function unplacedDays(userId: string, planDays: { id: string; name: string }[], currentWeek: number): Promise<string[]> {
+async function unplacedDays(userId: string, planDays: { id: string; name: string; times_per_week?: number }[], currentWeek: number): Promise<string[]> {
   const [sched, walks] = await Promise.all([
-    planDays.length ? db.from('workout_day_schedule').select('plan_day_id').eq('user_id', userId) : { data: [] },
+    planDays.length ? db.from('workout_day_schedule').select('*').eq('user_id', userId) : { data: [] },
     db.from('user_walking_schedule').select('walk_number, week_start').eq('user_id', userId).eq('is_active', true).is('day_of_week', null),
   ]);
-  const placed = new Set(((sched.data ?? []) as { plan_day_id: string }[]).map((r) => r.plan_day_id));
+  // A workout done several times a week needs that many days.
+  const daysOf = daysByWorkout((sched.data ?? []) as ScheduleRow[]);
   return [
     ...((walks.data ?? []) as { walk_number: number; week_start: number }[])
       .filter((w) => currentWeek >= w.week_start)
       .sort((a, b) => a.walk_number - b.walk_number)
       .map((w) => (w.walk_number === 1 ? 'הליכה ראשונה' : 'הליכה שנייה')),
-    ...planDays.filter((d) => !placed.has(d.id)).map((d) => d.name),
+    ...planDays.filter((d) => (daysOf.get(d.id)?.length ?? 0) < timesPerWeek(d)).map((d) => d.name),
   ];
 }
 
 async function whatsMissing(
   userId: string,
   startDate: string | null | undefined,
-  plan: { days: { id: string; name: string }[]; week: number },
+  plan: { days: { id: string; name: string; times_per_week?: number }[]; week: number },
 ): Promise<Missing & { lastWeight: number | null }> {
   const count = (table: string) =>
     db.from(table).select('id', { count: 'exact', head: true }).eq('user_id', userId).then((r: { count: number | null }) => r.count ?? 0);
@@ -100,8 +102,8 @@ export function ProgressReminder() {
   const navigate = useNavigate();
   const { planDays, isLoading: planLoading } = useWorkoutPlan();
   // Read through a ref so a change in the plan doesn't count as a new entry into the app.
-  const planRef = useRef({ days: [] as { id: string; name: string }[], week: 1 });
-  planRef.current = { days: planDays.map((d) => ({ id: d.id, name: d.name })), week: currentWeek ?? 1 };
+  const planRef = useRef({ days: [] as { id: string; name: string; times_per_week?: number }[], week: 1 });
+  planRef.current = { days: planDays.map((d) => ({ id: d.id, name: d.name, times_per_week: (d as { times_per_week?: number }).times_per_week })), week: currentWeek ?? 1 };
   const startDate = (profile as { start_date?: string | null } | null)?.start_date;
   const { pathname } = useLocation();
   const measurements = useMeasurements(user?.id);

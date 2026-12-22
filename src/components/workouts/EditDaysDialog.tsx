@@ -10,14 +10,13 @@ import { fetchPlacements, placementFor, savePlacements, type Placement } from '@
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { WEEKDAY_SHORT } from './WeekCards';
+import { daysByWorkout, timesLabel, timesPerWeek } from '@/lib/workoutSchedule';
 
 /** The calendar's key for an item's time (useCalendar.ts): a plan workout, or the day's walk. */
 const workoutKey = (planDayId: string) => `workout:${planDayId}`;
 const WALK_KEY = 'walk';
 /** The time a day gets when it has none yet (the trainee can change it right there). */
 const BASE_TIME = { workout: '18:00', walk: '19:00' } as const;
-
-const near = (a: number, b: number) => a === b || (a + 1) % 7 === b || (b + 1) % 7 === a;
 
 function DayPicker({
   label, value, onChange, blocked, time, onTime,
@@ -80,10 +79,95 @@ function DayPicker({
   );
 }
 
+/** A workout done several times a week: pick that many days, each with its own time. */
+function MultiDayPicker({
+  label, times, value, onChange, blocked, timeOf, onTime,
+}: {
+  label: string;
+  /** How many days to pick (7 = every day, set by itself). */
+  times: number;
+  value: number[];
+  onChange: (days: number[]) => void;
+  blocked: Set<number>;
+  timeOf: (wd: number) => string;
+  onTime: (wd: number, t: string) => void;
+}) {
+  const todayWd = new Date().getDay();
+  const everyDay = times >= 7;
+  const full = value.length >= times;
+  const missing = times - value.length;
+  const toggle = (wd: number) => {
+    if (everyDay) return;
+    if (value.includes(wd)) return onChange(value.filter((d) => d !== wd));
+    if (times === 1) return onChange([wd]); // one day: tapping another moves it
+    if (!full) onChange([...value, wd].sort((a, b) => a - b));
+  };
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-body font-semibold">{label}</p>
+        {times > 1 && (
+          <span className="shrink-0 rounded-full bg-primary px-2.5 py-0.5 text-label font-bold text-primary-foreground">
+            {timesLabel(times)}
+          </span>
+        )}
+      </div>
+      {times > 1 && !everyDay && (
+        <p className={cn('text-label font-semibold', full ? 'text-success' : 'text-primary')}>
+          {full ? `נבחרו ${times} ימים ✓` : `בחרו ${times} ימים · נבחרו ${value.length} מתוך ${times}${missing ? `, חסרים ${missing}` : ''}`}
+        </p>
+      )}
+      {everyDay && <p className="text-label font-semibold text-primary">האימון הזה כל יום. כל הימים נבחרו אוטומטית.</p>}
+      <div className="flex gap-1" role="group" aria-label={label}>
+        {WEEKDAY_SHORT.map((d, wd) => {
+          const on = value.includes(wd);
+          const off = !on && (everyDay || blocked.has(wd) || (times > 1 && full));
+          return (
+            <button
+              key={wd}
+              type="button"
+              aria-pressed={on}
+              aria-disabled={off}
+              disabled={off}
+              onClick={() => toggle(wd)}
+              className={cn(
+                'h-11 flex-1 rounded-button text-label font-semibold transition-colors',
+                on
+                  ? 'bg-primary text-primary-foreground'
+                  : off
+                  ? 'bg-card-inner text-muted-foreground opacity-30'
+                  : wd === todayWd
+                  ? 'border border-primary/50 bg-primary-tint text-primary-soft'
+                  : 'bg-card-inner text-muted-foreground',
+              )}
+            >
+              {d}
+            </button>
+          );
+        })}
+      </div>
+      {/* Each chosen day: its time, right there */}
+      {value.map((wd) => (
+        <div key={wd} className="flex items-center gap-3 rounded-inner bg-card-inner px-3 py-2">
+          <span className="shrink-0 text-label text-muted-foreground">שעה ביום {WEEKDAY_SHORT[wd]}</span>
+          <Input
+            type="time"
+            value={timeOf(wd)}
+            onChange={(e) => onTime(wd, e.target.value)}
+            dir="ltr"
+            aria-label={`שעה: ${label}, יום ${WEEKDAY_SHORT[wd]}`}
+            className="h-11 flex-1 text-center text-body font-semibold tabular-nums"
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * One editor for both the workout days and the walk days, and their times.
- * Rules: one workout a day with a rest day between workouts (when the week has room for it),
- * and one walk a day.
+ * Rules: workouts on days next to each other are fine. Two workouts on one day only when one
+ * of them is done several times a week. A workout done N times a week gets N days. One walk a day.
  */
 export function EditDaysDialog({
   open, onOpenChange, planDays, schedule, walks, onSave,
@@ -93,10 +177,10 @@ export function EditDaysDialog({
   planDays: WorkoutPlanDay[];
   schedule: { plan_day_id: string; weekday: number }[];
   walks: WalkEntry[];
-  onSave: (workoutDays: Map<string, number | null>, walkDays: Map<string, number | null>) => Promise<void>;
+  onSave: (workoutDays: Map<string, number[]>, walkDays: Map<string, number | null>) => Promise<void>;
 }) {
   const { user } = useAuth();
-  const [workoutDraft, setWorkoutDraft] = useState(new Map<string, number | null>());
+  const [workoutDraft, setWorkoutDraft] = useState(new Map<string, number[]>());
   const [walkDraft, setWalkDraft] = useState(new Map<string, number | null>());
   const [placements, setPlacements] = useState<Placement[]>([]);
   /** Times the trainee set here, by "<item key>|<weekday>". */
@@ -105,8 +189,9 @@ export function EditDaysDialog({
 
   useEffect(() => {
     if (!open) return;
-    const byDay = new Map(schedule.map((r) => [r.plan_day_id, r.weekday]));
-    setWorkoutDraft(new Map(planDays.map((d) => [d.id, byDay.get(d.id) ?? null])));
+    const byWorkout = daysByWorkout(schedule);
+    // Every day (7 a week) is set by itself.
+    setWorkoutDraft(new Map(planDays.map((d) => [d.id, timesPerWeek(d) >= 7 ? [0, 1, 2, 3, 4, 5, 6] : (byWorkout.get(d.id) ?? []).slice(0, timesPerWeek(d))])));
     setWalkDraft(new Map(walks.map((w) => [w.id, w.day_of_week])));
     setTimes(new Map());
     if (user) fetchPlacements(user.id).then(({ list }) => setPlacements(list));
@@ -129,14 +214,14 @@ export function EditDaysDialog({
     setTimes((m) => new Map(m).set(`${key}|${wd}`, t));
   };
 
-  // A rest day between workouts only when the week has room for it (up to 3 workouts).
-  const chosenWorkouts = [...workoutDraft.values()].filter((v): v is number => v !== null);
-  const restDay = planDays.length <= 3;
+  // Two workouts on one day only when one of them is done several times a week.
+  const timesOf = new Map(planDays.map((d) => [d.id, timesPerWeek(d)]));
   const workoutBlocked = (id: string) => {
     const s = new Set<number>();
-    workoutDraft.forEach((v, other) => {
-      if (other === id || v === null) return;
-      for (let wd = 0; wd < 7; wd++) if (restDay ? near(wd, v) : wd === v) s.add(wd);
+    if ((timesOf.get(id) ?? 1) > 1) return s;
+    workoutDraft.forEach((days, other) => {
+      if (other === id || (timesOf.get(other) ?? 1) > 1) return;
+      days.forEach((d) => s.add(d));
     });
     return s;
   };
@@ -150,7 +235,10 @@ export function EditDaysDialog({
 
   // Days saved before these rules may break them: saving waits until they're fixed.
   const walkDays = [...walkDraft.values()].filter((v): v is number => v !== null);
-  const workoutClash = chosenWorkouts.some((a, i) => chosenWorkouts.some((b, j) => i < j && (restDay ? near(a, b) : a === b)));
+  const singles = [...workoutDraft.entries()].filter(([id]) => (timesOf.get(id) ?? 1) === 1).flatMap(([, days]) => days);
+  const workoutClash = new Set(singles).size !== singles.length;
+  // Workouts that still need days (shown, saving is still allowed).
+  const short = planDays.filter((d) => (workoutDraft.get(d.id)?.length ?? 0) < timesPerWeek(d));
   const walkClash = new Set(walkDays).size !== walkDays.length;
 
   const save = async () => {
@@ -164,7 +252,7 @@ export function EditDaysDialog({
       const t = times.get(`${key}|${wd}`) || (fixedTime(key, wd) ? null : baseOf(key));
       if (t) items.push({ item_key: key, scope: 'weekday', day: null, weekday: wd, start_time: t, duration_min: minutes });
     };
-    workoutDraft.forEach((wd, id) => add(workoutKey(id), wd, 60));
+    workoutDraft.forEach((days, id) => days.forEach((wd) => add(workoutKey(id), wd, 60)));
     walkDraft.forEach((wd) => add(WALK_KEY, wd, 30));
     const ok = !user || !items.length || (await savePlacements(user.id, items));
     setSaving(false);
@@ -181,7 +269,7 @@ export function EditDaysDialog({
       description={
         <>
           באיזה יום בשבוע כל אימון וכל הליכה, ובאיזו שעה. לחיצה נוספת מבטלת.
-          {restDay ? ' אימון אחד ביום, עם יום מנוחה בין אימונים.' : ' אימון אחד ביום.'} הליכה אחת ביום.
+          {' '}אימון שמסומן כמה פעמים בשבוע צריך כמה ימים. הליכה אחת ביום.
         </>
       }
     >
@@ -189,20 +277,18 @@ export function EditDaysDialog({
 
         <section className="space-y-4">
           <h3 className="text-label font-semibold text-muted-foreground">אימונים</h3>
-          {planDays.map((d) => {
-            const wd = workoutDraft.get(d.id) ?? null;
-            return (
-              <DayPicker
-                key={d.id}
-                label={d.name}
-                value={wd}
-                onChange={(v) => setWorkoutDraft((m) => new Map(m).set(d.id, v))}
-                blocked={workoutBlocked(d.id)}
-                time={timeOf(workoutKey(d.id), wd)}
-                onTime={(t) => setTime(workoutKey(d.id), wd, t)}
-              />
-            );
-          })}
+          {planDays.map((d) => (
+            <MultiDayPicker
+              key={d.id}
+              label={d.name}
+              times={timesPerWeek(d)}
+              value={workoutDraft.get(d.id) ?? []}
+              onChange={(days) => setWorkoutDraft((m) => new Map(m).set(d.id, days))}
+              blocked={workoutBlocked(d.id)}
+              timeOf={(wd) => timeOf(workoutKey(d.id), wd)}
+              onTime={(wd, t) => setTime(workoutKey(d.id), wd, t)}
+            />
+          ))}
         </section>
 
         {walks.length > 0 && (
@@ -225,9 +311,15 @@ export function EditDaysDialog({
           </section>
         )}
 
+        {short.length > 0 && (
+          <p className="rounded-inner border border-primary/40 bg-primary-tint px-3 py-2 text-label font-semibold text-primary-soft">
+            עוד לא נבחרו כל הימים: {short.map((d) => `${d.name} (${workoutDraft.get(d.id)?.length ?? 0} מתוך ${timesPerWeek(d)})`).join(', ')}
+          </p>
+        )}
+
         {(workoutClash || walkClash) && (
           <p className="text-label text-destructive">
-            {workoutClash ? (restDay ? 'יש אימונים באותו יום או בימים צמודים. ' : 'יש שני אימונים באותו יום. ') : ''}
+            {workoutClash ? 'יש שני אימונים באותו יום. ' : ''}
             {walkClash ? 'יש שתי הליכות באותו יום. ' : ''}
             צריך להזיז לפני השמירה.
           </p>

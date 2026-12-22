@@ -12,6 +12,7 @@ import {
   KIND_LABELS, WatchWorkout, connectWatch, fetchWatchWorkouts, isWatchConnected, isWatchSupported,
   syncWatchWorkouts,
 } from '@/lib/watchWorkouts';
+import { expandSchedule, type ScheduleRow } from '@/lib/workoutSchedule';
 
 /** Watch workouts for the trainee + connect/sync state. Syncs on mount only if already connected. */
 export function useWatchWorkouts(userId: string | undefined) {
@@ -201,11 +202,11 @@ export function useWeekSummary(userId: string | undefined, watchWorkouts: WatchW
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = supabase as any;
       const [workoutDays, walkDays, logs] = await Promise.all([
-        db.from('workout_day_schedule').select('weekday').eq('user_id', userId),
+        db.from('workout_day_schedule').select('*').eq('user_id', userId),
         db.from('user_walking_schedule').select('day_of_week').eq('user_id', userId).eq('is_active', true).not('day_of_week', 'is', null),
         supabase.from('activity_log').select('activity_type, completed_at').eq('user_id', userId).gte('completed_at', weekStart),
       ]);
-      const wd = ((workoutDays.data || []) as { weekday: number }[]).map((r) => r.weekday);
+      const wd = expandSchedule((workoutDays.data || []) as ScheduleRow[]).map((r) => r.weekday);
       const walkd = ((walkDays.data || []) as { day_of_week: number }[]).map((r) => r.day_of_week);
       const log = (logs.data || []) as { activity_type: string; completed_at: string }[];
       const inWeek = (iso: string) => iso.slice(0, 10) >= weekStart;
