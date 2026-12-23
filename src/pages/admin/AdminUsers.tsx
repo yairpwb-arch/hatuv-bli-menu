@@ -30,19 +30,12 @@ import {
 import { supabase } from '@/integrations/supabase/client';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
-import {
-  Plus, Edit, Loader2, RefreshCw, Trash2, ChevronDown, ChevronUp, Dumbbell,
-  User as UserIcon, Scale, Repeat2, ClipboardList, Sparkles, Footprints,
-  History, Clock, Check, Copy, GripVertical,
-} from 'lucide-react';
+import { Plus, Loader2, RefreshCw, Trash2, ChevronDown, ChevronUp, Dumbbell, User as UserIcon, Scale, Repeat2, ClipboardList, Sparkles, Footprints, History, Clock, Check } from 'lucide-react';
 import {
   DndContext, closestCenter, MouseSensor, TouchSensor, useSensor, useSensors,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import {
-  arrayMove, SortableContext, useSortable, verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
+import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { format, differenceInDays, startOfWeek, addDays } from 'date-fns';
 import { he } from 'date-fns/locale';
 import { Bot, X } from 'lucide-react';
@@ -52,6 +45,8 @@ import { OwnActivitiesSection } from '@/components/admin/OwnActivitiesSection';
 import { paceLabel } from '@/lib/walkTrack';
 import { BEGINNER_EXERCISES } from '@/lib/exerciseLabels';
 import { WorkoutFrequency } from '@/components/admin/WorkoutFrequency';
+import { WorkoutDayHeader } from '@/components/admin/WorkoutDayHeader';
+import { SortableExerciseRow } from '@/components/admin/PlanExerciseRow';
 import { TraineeWeekSchedule } from '@/components/admin/TraineeWeekSchedule';
 import { TraineePlanBot } from '@/components/admin/TraineePlanBot';
 import { BotTab, ClientDrawer, ClientHeader, DetailsTab, useClientHeader } from '@/components/admin/ClientPanel';
@@ -112,118 +107,6 @@ interface Exercise {
   name: string;
   muscle_groups: string[] | null;
   equipment: string | null;
-}
-
-// ── Exercise inline edit form ─────────────────────────────────────────────────
-
-function ExerciseEditForm({ pe, onSave, onCancel }: {
-  pe: { sets: number; reps_min: number; reps_max: number; rest_seconds: number; is_duration: boolean };
-  onSave: (u: { sets: number; reps_min: number; reps_max: number; rest_seconds: number; is_duration: boolean }) => void;
-  onCancel: () => void;
-}) {
-  const [sets, setSets] = useState(String(pe.sets));
-  const [repsMin, setRepsMin] = useState(String(pe.reps_min));
-  const [repsMax, setRepsMax] = useState(String(pe.reps_max));
-  const [rest, setRest] = useState(String(pe.rest_seconds));
-  const [isDuration, setIsDuration] = useState(pe.is_duration);
-
-  const handleSave = () => {
-    const durSec = parseInt(repsMin) || 30;
-    onSave({
-      sets: parseInt(sets) || 3,
-      reps_min: isDuration ? durSec : (parseInt(repsMin) || 8),
-      reps_max: isDuration ? durSec : (parseInt(repsMax) || 12),
-      rest_seconds: parseInt(rest) || 60,
-      is_duration: isDuration,
-    });
-  };
-
-  return (
-    <div className="space-y-2 bg-muted/30 rounded-lg p-2">
-      {/* Type toggle */}
-      <div className="flex gap-1">
-        <button type="button"
-          onClick={() => setIsDuration(false)}
-          className={`flex-1 text-xs py-1 rounded-md transition-colors ${!isDuration ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
-          חזרות
-        </button>
-        <button type="button"
-          onClick={() => setIsDuration(true)}
-          className={`flex-1 text-xs py-1 rounded-md transition-colors ${isDuration ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
-          שניות
-        </button>
-      </div>
-      <div className={`grid gap-1.5 text-xs ${isDuration ? 'grid-cols-3' : 'grid-cols-4'}`}>
-        {[
-          { label: 'סטים', val: sets, set: setSets },
-          ...(!isDuration ? [{ label: 'מינ׳', val: repsMin, set: setRepsMin }, { label: 'מקס׳', val: repsMax, set: setRepsMax }] : [{ label: 'שנ׳', val: repsMin, set: setRepsMin }]),
-          { label: 'מנוחה', val: rest, set: setRest },
-        ].map(f => (
-          <div key={f.label} className="space-y-0.5">
-            <label className="text-muted-foreground">{f.label}</label>
-            <input type="number" className="w-full h-7 text-xs text-center rounded-md border border-input bg-background px-1"
-              value={f.val} onChange={e => f.set(e.target.value)} dir="ltr" />
-          </div>
-        ))}
-      </div>
-      <div className="flex gap-1.5">
-        <button type="button" onClick={handleSave}
-          className="flex-1 text-xs h-7 rounded-md bg-primary text-primary-foreground font-medium">
-          שמור
-        </button>
-        <button type="button" onClick={onCancel}
-          className="text-xs h-7 px-3 rounded-md border border-input text-muted-foreground">
-          ביטול
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ── Sortable exercise row ─────────────────────────────────────────────────────
-
-function SortableExerciseRow({ pe, editingExercise, setEditingExercise, onSave, onDelete }: {
-  pe: PlanExercise;
-  editingExercise: PlanExercise | null;
-  setEditingExercise: (pe: PlanExercise | null) => void;
-  onSave: (u: { sets: number; reps_min: number; reps_max: number; rest_seconds: number; is_duration: boolean }) => void;
-  onDelete: () => void;
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pe.id });
-  const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 };
-  return (
-    <div ref={setNodeRef} style={style} className="text-sm py-1.5 border-b border-border/50 last:border-0">
-      {editingExercise?.id === pe.id ? (
-        <ExerciseEditForm pe={pe} onSave={onSave} onCancel={() => setEditingExercise(null)} />
-      ) : (
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1 flex-1 min-w-0">
-            <button
-              {...attributes} {...listeners}
-              style={{ touchAction: 'none' }}
-              className="p-1 text-muted-foreground/40 hover:text-muted-foreground cursor-grab active:cursor-grabbing flex-shrink-0"
-            >
-              <GripVertical className="h-3.5 w-3.5" />
-            </button>
-            <div className="min-w-0">
-              <span className="font-medium">{pe.exercises?.name}</span>
-              <span className="text-muted-foreground text-xs mr-2">
-                {pe.sets}×{pe.is_duration ? `${pe.reps_min}שנ'` : `${pe.reps_min}–${pe.reps_max}`} · מנוחה {pe.rest_seconds}שנ'
-              </span>
-            </div>
-          </div>
-          <div className="flex gap-1">
-            <button onClick={() => setEditingExercise(pe)} className="p-1 text-muted-foreground hover:text-foreground">
-              <Edit className="h-3 w-3" />
-            </button>
-            <button onClick={onDelete} className="p-1 text-muted-foreground hover:text-destructive">
-              <Trash2 className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
 }
 
 // ── Exercise filter constants ────────────────────────────────────────────────
@@ -802,6 +685,18 @@ export default function AdminUsers() {
     const { error } = await (supabase as any).from('workout_plan_days').update({ is_active: active }).eq('id', dayId);
     if (error) return toast({ title: 'לא נשמר, נסו שוב', description: error.message, variant: 'destructive' });
     setPlanDays(prev => prev.map(d => (d.id === dayId ? { ...d, is_active: active } : d)));
+  };
+
+  /** Renames a workout. The trainee, the calendar and the bot read the name from here. */
+  const handleRenameDay = async (dayId: string, name: string): Promise<boolean> => {
+    const { data, error } = await (supabase as any).from('workout_plan_days').update({ name }).eq('id', dayId).select('id');
+    if (error || !data?.length) {
+      toast({ title: 'השם לא נשמר, נסו שוב', description: error?.message, variant: 'destructive' });
+      return false;
+    }
+    setPlanDays(prev => prev.map(d => (d.id === dayId ? { ...d, name } : d)));
+    toast({ title: 'השם נשמר' });
+    return true;
   };
 
   const handleAddDay = async () => {
@@ -1521,63 +1416,24 @@ export default function AdminUsers() {
                   {/* Days list */}
                   {planDays.map(day => (
                     <div key={day.id} className={cn('border border-border rounded-xl overflow-hidden', day.is_active === false && 'opacity-60')}>
-                      {/* Day header */}
-                      <div
-                        className="flex items-center justify-between px-4 py-3 bg-card cursor-pointer"
-                        onClick={() => setExpandedDays(prev => {
+                      <WorkoutDayHeader
+                        number={day.day_number}
+                        name={day.name}
+                        onRename={name => handleRenameDay(day.id, name)}
+                        active={day.is_active !== false}
+                        onActive={val => handleDayActive(day.id, val)}
+                        unlocksWith={day.unlocks_with ?? null}
+                        onUnlocksWith={v => handleDayUnlock(day.id, v)}
+                        exerciseCount={(planExercisesMap[day.id] || []).length}
+                        expanded={expandedDays.has(day.id)}
+                        onToggle={() => setExpandedDays(prev => {
                           const next = new Set(prev);
-                          next.has(day.id) ? next.delete(day.id) : next.add(day.id);
+                          if (!next.delete(day.id)) next.add(day.id);
                           return next;
                         })}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center">
-                            {day.day_number}
-                          </span>
-                          <span className="font-medium text-sm">{day.name}</span>
-                          {/* Built ahead: when the trainee gets this day (and picks its weekday). */}
-                          <select
-                            aria-label="מתי האימון נפתח"
-                            value={day.unlocks_with ?? ''}
-                            onClick={e => e.stopPropagation()}
-                            onChange={e => handleDayUnlock(day.id, e.target.value || null)}
-                            className="h-8 rounded-md border border-border bg-background px-1 text-xs"
-                          >
-                            <option value="">נפתח מיד</option>
-                            <option value="workout_1">אחרי סרטון 5–6</option>
-                            <option value="workout_2">אחרי סרטון 9–10</option>
-                          </select>
-                          <Badge variant="secondary" className="text-xs">
-                            {(planExercisesMap[day.id] || []).length} תרגילים
-                          </Badge>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          {/* On/off, like the walks */}
-                          <span className="text-xs text-muted-foreground">{day.is_active === false ? 'מושבת' : 'פעיל'}</span>
-                          <span onClick={e => e.stopPropagation()} className="ml-1 inline-flex">
-                            <Switch
-                              checked={day.is_active !== false}
-                              onCheckedChange={val => handleDayActive(day.id, val)}
-                              aria-label={`${day.name}: פעיל`}
-                            />
-                          </span>
-                          <button
-                            onClick={e => { e.stopPropagation(); handleCloneDay(day.id); }}
-                            className="p-1 text-muted-foreground hover:text-primary transition-colors"
-                            title="שכפל יום אימון"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            onClick={e => { e.stopPropagation(); setDeletingDay(day); }}
-                            title="מחק יום אימון"
-                            className="p-1 text-muted-foreground hover:text-destructive transition-colors"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                          {expandedDays.has(day.id) ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        </div>
-                      </div>
+                        onClone={() => handleCloneDay(day.id)}
+                        onDelete={() => setDeletingDay(day)}
+                      />
 
                       {/* How many times a week, and the trainee's days */}
                       {editingUser && day.is_active !== false && (
@@ -1602,7 +1458,7 @@ export default function AdminUsers() {
                               strategy={verticalListSortingStrategy}
                             >
                               {(planExercisesMap[day.id] || []).map(pe => (
-                                <SortableExerciseRow
+                                <SortableExerciseRow<PlanExercise>
                                   key={pe.id}
                                   pe={pe}
                                   editingExercise={editingExercise}
@@ -1748,12 +1604,12 @@ export default function AdminUsers() {
                               <div className="flex gap-1">
                                 <button type="button"
                                   onClick={() => setNewExForm(p => ({ ...p, useType: 'reps' }))}
-                                  className={`flex-1 text-xs py-1 rounded-md transition-colors ${newExForm.useType === 'reps' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+                                  className={`flex-1 h-10 text-sm rounded-md transition-colors ${newExForm.useType === 'reps' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
                                   חזרות
                                 </button>
                                 <button type="button"
                                   onClick={() => setNewExForm(p => ({ ...p, useType: 'duration' }))}
-                                  className={`flex-1 text-xs py-1 rounded-md transition-colors ${newExForm.useType === 'duration' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+                                  className={`flex-1 h-10 text-sm rounded-md transition-colors ${newExForm.useType === 'duration' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
                                   שניות
                                 </button>
                               </div>
@@ -1768,7 +1624,7 @@ export default function AdminUsers() {
                                 ].map(f => (
                                   <div key={f.key} className="space-y-0.5">
                                     <label className="text-muted-foreground">{f.label}</label>
-                                    <Input type="number" className="h-7 text-xs text-center" dir="ltr"
+                                    <Input type="number" className="h-11 text-base text-center" dir="ltr"
                                       value={(newExForm as any)[f.key]}
                                       onChange={e => setNewExForm(p => ({ ...p, [f.key]: e.target.value }))} />
                                   </div>

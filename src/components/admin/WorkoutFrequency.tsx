@@ -68,49 +68,58 @@ export function WorkoutFrequency({
 
   const shown = times >= 7 ? ALL_DAYS : days;
   return (
-    <div className="space-y-2 px-4 py-2 border-t border-border bg-card/50" onClick={(e) => e.stopPropagation()}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-xs text-muted-foreground ml-1">כמה פעמים בשבוע:</span>
-        {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-          <button
-            key={n}
-            type="button"
-            disabled={busy}
-            onClick={() => setTimes(n)}
-            aria-pressed={times === n}
-            className={cn(
-              'h-7 min-w-7 rounded-md px-2 text-xs font-bold transition-colors',
-              times === n ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:bg-primary/20',
-            )}
-          >
-            {n}
-          </button>
-        ))}
-        <span className="text-xs font-semibold text-primary mr-1">{timesLabel(times)}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-xs text-muted-foreground ml-1">הימים של הלקוח:</span>
-        {WEEKDAYS.map((d, wd) => {
-          const on = shown.includes(wd);
-          return (
+    <div className="space-y-3 border-t border-border bg-card/50 px-3 py-3">
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">כמה פעמים בשבוע</span>
+          <span className="font-semibold text-primary">{timesLabel(times)}</span>
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {[1, 2, 3, 4, 5, 6, 7].map((n) => (
             <button
-              key={wd}
+              key={n}
               type="button"
-              disabled={busy || times >= 7}
-              onClick={() => toggleDay(wd)}
-              aria-pressed={on}
+              disabled={busy}
+              onClick={() => setTimes(n)}
+              aria-pressed={times === n}
+              aria-label={timesLabel(n)}
               className={cn(
-                'h-7 w-8 rounded-md text-xs font-bold transition-colors disabled:cursor-default',
-                on ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:bg-primary/20',
+                'h-10 min-w-0 rounded-md text-sm font-bold transition-colors',
+                times === n ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:bg-primary/20',
               )}
             >
-              {d}
+              {n}
             </button>
-          );
-        })}
-        <span className={cn('text-xs mr-1', shown.length < times ? 'text-destructive font-semibold' : 'text-muted-foreground')}>
-          {times >= 7 ? 'כל יום, אוטומטית' : `${shown.length} מתוך ${times}`}
-        </span>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">הימים של הלקוח</span>
+          <span className={shown.length < times ? 'font-semibold text-destructive' : 'text-muted-foreground'}>
+            {times >= 7 ? 'כל יום, אוטומטית' : `נבחרו ${shown.length} מתוך ${times}`}
+          </span>
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {WEEKDAYS.map((d, wd) => {
+            const on = shown.includes(wd);
+            return (
+              <button
+                key={wd}
+                type="button"
+                disabled={busy || times >= 7}
+                onClick={() => toggleDay(wd)}
+                aria-pressed={on}
+                className={cn(
+                  'h-10 min-w-0 rounded-md text-sm font-bold transition-colors disabled:cursor-default',
+                  on ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:bg-primary/20',
+                )}
+              >
+                {d}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
