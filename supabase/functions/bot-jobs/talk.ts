@@ -11,7 +11,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { buildPrompt, composeReply, maxParts, missingDays, runModel, toReply } from '../whatsapp-webhook/brain.ts';
-import { TEST_GROUP_ID, alertHandoff, deliver, reactToLatest, readChat, sendTyping } from '../_shared/wa.ts';
+import { TEST_GROUP_ID, alertHandoff, deliver, mayTalk, reactToLatest, readChat, sendTyping } from '../_shared/wa.ts';
 import { REVIEW_OPEN_TASK, afterReply, openReview, reviewDue, reviewTimeouts, startReview } from '../whatsapp-webhook/workouts.ts';
 import { requestFromGroup } from '../whatsapp-webhook/planBuilder.ts';
 import { setTodayTimes } from '../whatsapp-webhook/schedule.ts';
@@ -87,10 +87,10 @@ function asleep(profile: Row, now = new Date()) {
   return bed > wake ? m >= bed || m < wake : m >= bed && m < wake;
 }
 
-/** The groups the bot may talk in by itself: on, with a client, and (for now) only the test group. */
+/** The groups the bot may talk in by itself: on, with a client, not in draft mode (or the test group). */
 async function talkingGroups(db: SupabaseClient) {
-  const { data } = await db.from('whatsapp_groups').select('chat_id, user_id, bot_enabled').eq('bot_enabled', true).not('user_id', 'is', null);
-  return ((data ?? []) as Row[]).filter((g) => g.chat_id === TEST_GROUP_ID);
+  const { data } = await db.from('whatsapp_groups').select('chat_id, user_id, bot_enabled, draft_mode').eq('bot_enabled', true).not('user_id', 'is', null);
+  return ((data ?? []) as { chat_id: string; user_id: string; bot_enabled: boolean; draft_mode: boolean }[]).filter(mayTalk);
 }
 
 // ── A new conversation, 5 minutes later ───────────────────────────────────────
@@ -102,7 +102,9 @@ export async function replies(db: SupabaseClient) {
     // Taken by this run (another run that got here first leaves nothing to delete).
     const { data: mine } = await db.from('bot_pending_replies').delete().eq('chat_id', p.chat_id).eq('due_at', p.due_at).select('chat_id');
     if (!mine?.length) continue;
-    if (p.chat_id !== TEST_GROUP_ID) continue; // real groups: never
+    // Switched off (or to draft) since he wrote: quiet.
+    const { data: group } = await db.from('whatsapp_groups').select('chat_id, user_id, bot_enabled, draft_mode').eq('chat_id', p.chat_id).maybeSingle();
+    if (p.chat_id !== TEST_GROUP_ID && !mayTalk(group)) continue;
     const { data: since } = await db.from('whatsapp_messages').select('sender, text, created_at').eq('chat_id', p.chat_id).gte('created_at', p.first_at).order('created_at');
     const msgs = (since ?? []) as Row[];
     // One of us answered meanwhile (or the bot already did): quiet.
@@ -459,8 +461,9 @@ export async function proactive(db: SupabaseClient) {
     }
 
     // Every 4 weeks once workouts are open: the bot asks how they go (17:00, not Friday or Saturday).
+    // Still in the test group only: the rest of the review (workouts.ts) runs only there.
     let opensReview = false;
-    if (!kind && il.minutes >= 17 * 60 && il.minutes < 17 * 60 + 20 && il.weekday !== 5 && il.weekday !== 6 && !sentSince('workout_review', 20 * HOUR) && (await reviewDue(db, g.user_id))) {
+    if (!kind && g.chat_id === TEST_GROUP_ID && il.minutes >= 17 * 60 && il.minutes < 17 * 60 + 20 && il.weekday !== 5 && il.weekday !== 6 && !sentSince('workout_review', 20 * HOUR) && (await reviewDue(db, g.user_id))) {
       if (await startReview(db, g.user_id, g.chat_id, 'scheduled')) {
         kind = 'workout_review';
         task = REVIEW_OPEN_TASK;

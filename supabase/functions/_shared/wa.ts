@@ -10,6 +10,13 @@ const API_TOKEN = Deno.env.get('GREEN_API_TOKEN') ?? '';
 export const TEST_GROUP_ID = Deno.env.get('TEST_GROUP_ID') ?? '';
 
 type Row = Record<string, any>;
+
+/**
+ * May the bot talk in this group? The test group always; a trainee's group only when it's linked
+ * to a client, the bot is on and draft mode is off (the switches in the client's "בוט" tab).
+ */
+export const mayTalk = (g: { chat_id: string; user_id?: string | null; bot_enabled?: boolean; draft_mode?: boolean } | null | undefined) =>
+  !!g && ((!!TEST_GROUP_ID && g.chat_id === TEST_GROUP_ID) || (!!g.user_id && g.bot_enabled === true && g.draft_mode === false));
 const green = (method: string) => `${GREEN_API_URL}/waInstance${ID_INSTANCE}/${method}/${API_TOKEN}`;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

@@ -28,7 +28,7 @@ import { setTodayTimes } from './schedule.ts';
 import { markLatestWatched } from './content.ts';
 import { learnFromGroup, privateLesson } from './lessons.ts';
 import { logUsage } from '../_shared/botkit.ts';
-import { TEST_GROUP_ID, alertHandoff, coachPhones, deliver, digits, reactToLatest, readChat, sendTyping, sleep } from '../_shared/wa.ts';
+import { TEST_GROUP_ID, alertHandoff, coachPhones, deliver, digits, mayTalk, reactToLatest, readChat, sendTyping, sleep } from '../_shared/wa.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -158,6 +158,7 @@ async function handle(body: any) {
   // A chat that isn't a trainee's group (and isn't the test group): nothing is kept.
   if (!group && !isTest) return;
   const userId: string | null = group?.user_id ?? null;
+  const open = isTest || mayTalk(group);
 
   // A voice note is kept (and answered) as its words.
   if (body.messageData?.typeMessage === 'audioMessage' && msg.mediaUrl) {
@@ -192,8 +193,8 @@ async function handle(body: any) {
     return;
   }
 
-  // The bot answers only the client, and only in the test group.
-  if (!isTest || type !== 'incomingMessageReceived' || sender !== 'client' || !msg.text || !brainReady()) return;
+  // The bot answers only the client, and only in a group it may talk in (mayTalk).
+  if (!open || type !== 'incomingMessageReceived' || sender !== 'client' || !msg.text || !brainReady()) return;
 
   const { data: lastBot } = await supabase
     .from('whatsapp_messages')
@@ -244,11 +245,12 @@ async function handle(body: any) {
   if ((await after(['client'])).length) return;
   // Already answered meanwhile (another run, or a coach): never the same answer twice.
   if ((await after(['bot', 'coach'])).some((m) => new Date(m.created_at).getTime() > new Date(at).getTime())) return;
-  // The test group always gets the answer; a real group in draft mode would get only our alert.
-  const toGroup = isTest || !group?.draft_mode;
+  // Switched off (or to draft) while this was written: only our alert.
+  const { data: still } = await supabase.from('whatsapp_groups').select('chat_id, user_id, bot_enabled, draft_mode').eq('chat_id', chatId).maybeSingle();
+  const toGroup = isTest || mayTalk(still);
   if (handoff) await alertHandoff(supabase, chatId, userId, parts.join('\n'), toGroup);
-  // An emoji on his message first (test group only), then the messages, if any.
-  if (isTest && reaction) await reactToLatest(supabase, chatId, reaction);
+  // An emoji on his message first, then the messages, if any.
+  if (toGroup && reaction) await reactToLatest(supabase, chatId, reaction);
   if (toGroup) await deliver(supabase, chatId, userId, parts, true);
   if (toGroup) await afterReply(supabase, chatId, userId, review);
   // Asked for more / other workouts: the workout bot builds them, a coach approves.

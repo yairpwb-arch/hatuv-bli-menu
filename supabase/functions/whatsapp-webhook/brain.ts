@@ -12,15 +12,14 @@ import { REVIEW_END_TAG, REVIEW_START_TAG, reviewSection } from './workouts.ts';
 import { TODAY_TIME_RE, type TodayTime, readTodayTimes } from './schedule.ts';
 import { WATCHED_TAG, latestStage } from './content.ts';
 import { lessonsSection } from './lessons.ts';
-import { TEST_GROUP_ID } from '../_shared/wa.ts';
 import { RULES_WITH_SKILL, YAIR_SKILL, fixMechanics, lintModeOf, lintVoice, voiceLines } from './voiceSkill.ts';
 
 /**
- * Being tried in the test group only: the skill "human-yair-luzon" instead of everything else
+ * In the WhatsApp groups (tried first in the test group; every group since 25.12.2026): the skill "human-yair-luzon" instead of everything else
  * about how to write (the style guide, the coaches' live answers). The coaches' corrections stay:
  * the lessons, and the answers they rewrote or approved (bot_examples, source 'draft').
  */
-const usesYairSkill = (chatId: string | null | undefined) => !!TEST_GROUP_ID && chatId === TEST_GROUP_ID;
+const usesYairSkill = (chatId: string | null | undefined) => !!chatId && chatId.endsWith('@g.us');
 
 // Chosen after the model test (Haiku 5.5 vs Sonnet 5.5).
 export const MODEL = 'claude-sonnet-5-5';

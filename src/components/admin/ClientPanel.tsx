@@ -614,8 +614,8 @@ export function BotTab({ userId, onChanged }: { userId: string; onChanged: () =>
   const explain: Record<BotState, { title: string; text: string; tone: string }> = {
     none: { title: 'אין קבוצה מקושרת', text: 'הבוט לא מחובר ללקוח הזה. קודם מקשרים קבוצה למעלה.', tone: 'bg-card-inner' },
     off: { title: 'כבוי', text: 'הבוט לא עושה כלום בקבוצה הזו.', tone: 'bg-card-inner' },
-    draft: { title: 'פעיל + טיוטה', text: 'הבוט מנסח תשובות, אבל הן מגיעות אלינו לאישור לפני שהן נשלחות לקבוצה.', tone: 'bg-primary-tint' },
-    live: { title: 'פעיל בלי טיוטה', text: 'הבוט עונה ישר בקבוצה, בלי אישור שלנו.', tone: 'bg-success/10' },
+    draft: { title: 'מצב טיוטה, לא שולח', text: 'הבוט קורא את הקבוצה, אבל לא שולח בה כלום. כדי שהוא יענה וייזום הודעות, מכבים את מצב הטיוטה.', tone: 'bg-primary-tint' },
+    live: { title: 'פעיל בלי טיוטה', text: 'הבוט עונה בקבוצה וגם יוזם הודעות, בלי אישור שלנו. אחרי הודעה שלנו הוא לא יוזם במשך 6 שעות.', tone: 'bg-success/10' },
   };
 
   return (
@@ -665,14 +665,14 @@ export function BotTab({ userId, onChanged }: { userId: string; onChanged: () =>
           <div className="flex items-center justify-between gap-4 pb-3">
             <div>
               <p className="text-body font-semibold">בוט פעיל</p>
-              <p className="text-label text-muted-foreground">הבוט קורא את הקבוצה ומנסח תשובות</p>
+              <p className="text-label text-muted-foreground">הבוט קורא את הקבוצה</p>
             </div>
             <Switch checked={!!mine?.bot_enabled} disabled={!mine} onCheckedChange={(v) => void setFlag('bot_enabled', v)} />
           </div>
           <div className="flex items-center justify-between gap-4 pt-3">
             <div>
               <p className="text-body font-semibold">מצב טיוטה</p>
-              <p className="text-label text-muted-foreground">כל תשובה מגיעה אלינו לאישור לפני הקבוצה</p>
+              <p className="text-label text-muted-foreground">הבוט לא שולח כלום לקבוצה</p>
             </div>
             <Switch checked={mine?.draft_mode ?? true} disabled={!mine || !mine.bot_enabled} onCheckedChange={(v) => void setFlag('draft_mode', v)} />
           </div>
