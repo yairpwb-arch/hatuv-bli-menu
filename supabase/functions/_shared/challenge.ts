@@ -14,6 +14,7 @@ import { CHALLENGE_PROMPT } from './challengePrompt.ts';
 import { setting } from './botkit.ts';
 import { deliver, digits, readChat, reactToLatest, sendTyping, sleep } from './wa.ts';
 import type { Gender } from './challengeMessages.ts';
+import { recordSendFailure } from './sendFailures.ts';
 
 type Row = Record<string, any>;
 
@@ -70,20 +71,33 @@ export async function sendChallengeText(chatId: string, message: string, quotedM
     body: JSON.stringify({ chatId, message, ...(quotedMessageId ? { quotedMessageId } : {}) }),
   }).catch(() => null);
   if (!res?.ok) {
-    console.error('[challenge] send failed', res?.status, res ? await res.text() : '');
+    const error = res ? await res.text().catch(() => '') : '';
+    console.error('[challenge] send failed', res?.status, error);
+    await recordSendFailure({ chat_id: chatId, status: res?.status ?? 0, error, source: 'challenge', text: message });
     return null;
   }
   const data = (await res.json().catch(() => ({}))) as { idMessage?: string };
   return data.idMessage ?? null;
 }
 
+/**
+ * How a row in whatsapp_messages is marked (sender_name) when it isn't part of the conversation:
+ * a fixed message is not an answer to him, and an emoji on our message is not something to answer.
+ */
+const SCHEDULED = 'scheduled';
+const REACTION = 'reaction';
+
 /** Sends from the bot and keeps it in the chat history as the bot's message. */
-export async function sendAndKeep(db: SupabaseClient, chatId: string, text: string, quotedMessageId?: string | null): Promise<string | null> {
+export async function sendAndKeep(db: SupabaseClient, chatId: string, text: string, quotedMessageId?: string | null, scheduled = false): Promise<string | null> {
   const id = await sendChallengeText(chatId, text, quotedMessageId);
   if (!id) return null;
+  // Green API's own notice of this message may be saved first: a fixed message's mark is written over it.
   const { error } = await db
     .from('whatsapp_messages')
-    .upsert({ chat_id: chatId, user_id: null, sender: 'bot', text, type: 'text', wa_message_id: id }, { onConflict: 'wa_message_id', ignoreDuplicates: true });
+    .upsert(
+      { chat_id: chatId, user_id: null, sender: 'bot', text, type: 'text', wa_message_id: id, ...(scheduled ? { sender_name: SCHEDULED } : {}) },
+      { onConflict: 'wa_message_id', ignoreDuplicates: !scheduled },
+    );
   if (error) console.error('[challenge] save failed', error.message);
   return id;
 }
@@ -99,7 +113,8 @@ export async function alertPartners(db: SupabaseClient, text: string) {
 export const TAG_URGENT = '[העבר דחוף]';
 export const TAG_HEALTH = '[העבר בריאות]';
 export const TAG_HANDOFF = '[העבר]';
-const WEIGHT_TAG = /\[משקל\s*([0-9]{2,3}(?:[.,][0-9]{1,2})?)\s*\]/;
+/** However the model writes it: [משקל 82.4], [משקל: 82.4], [משקל 82.4 ק"ג]. */
+const WEIGHT_TAG = /\[משקל[^\]0-9]*([0-9]{2,3}(?:[.,][0-9]{1,2})?)?[^\]]*\]/g;
 const REACTION_RE = /\[תגובה\s*([^\]\s]+)\s*\]/g;
 const REACTIONS = ['👌', '💪', '💪🏻', '🙏', '🙏🏼', '🔥', '🙌'];
 
@@ -115,8 +130,8 @@ export interface ChallengeReply {
 /** The model's text → messages and tags. No tag ever reaches the client. */
 export function parseChallengeReply(text: string): ChallengeReply {
   const reactionMatch = [...text.matchAll(REACTION_RE)].map((m) => m[1]).find((r) => REACTIONS.includes(r)) ?? null;
-  const weightMatch = text.match(WEIGHT_TAG);
-  const weight = weightMatch ? Number(weightMatch[1].replace(',', '.')) : null;
+  const weightText = [...text.matchAll(WEIGHT_TAG)].map((m) => m[1]).find(Boolean);
+  const weight = weightText ? Number(weightText.replace(',', '.')) : null;
   const tag = text.includes(TAG_URGENT) ? 'urgent' : text.includes(TAG_HEALTH) ? 'health' : /\[העבר[^\]]*\]/.test(text) ? 'handoff' : null;
   const silent = text.includes('[שקט]');
   const clean = text
@@ -132,15 +147,25 @@ export function parseChallengeReply(text: string): ChallengeReply {
 
 // ── Emergencies: decided in code, before and besides the model ───────────────
 
-const EMERGENCY_MEDICAL = /(כאב|לחץ|דקירות?|מועקה)\s*(חזק\s*)?(ב|ל)?(חזה|לב)|כאבים בחזה|קשה לי לנשום|קוצר נשימה|לא מצליח(ה)? לנשום|מתעלפ|התעלפ|איבדתי הכרה|מבולבל|מבולבלת/;
-const EMERGENCY_SELF = /לא רוצה לחיות|רוצה למות|להתאבד|התאבדות|לפגוע בעצמי|לגמור עם עצמי|אין לי טעם לחיות|לסיים את החיים/;
-/** A safety net on top of the model's judgement (Yoav approves the list). */
-const HEALTH_WORDS = /סחרחורת|סחרחורות|חולשה חזקה|סוכרת|הריון|היריון|בהריון|בהיריון|מניקה|הנקה|לחץ דם גבוה|בעיה בלב|כליות/;
+// Up to 3 words between ("כואב לי קצת בחזה"), inside one sentence. "לחץ חזה" with no ב is an exercise.
+const EMERGENCY_MEDICAL = [
+  /(כאב|כאבים|כואב|כואבת|לחץ|לוחץ|לוחצת|דקירה|דקירות|דוקר|מועקה|תעוקה)(\s+[^\s,.!?]+){0,3}\s+(בחזה|החזה|בלב)/,
+  /(כואב|לוחץ|דוקר)\s+לי\s+הלב(?!\s+(ל|ש|על))/,
+  /(קשה|מתקשה|לא\s+מצליחה?|לא\s+יכולה?)(\s+לי)?\s+לנשום|קוצר\s+נשימה|לא\s+נוש(ם|מת)\s+(טוב|כמו\s+שצריך)|אין\s+לי\s+אווי?ר/,
+  /התעלפ|מתעל(ף|פת)(?!\s+(על|מהטעם))|איבדתי\s+(את\s+ה)?הכרה/,
+];
+const EMERGENCY_SELF = [
+  /לא\s+רוצה\s+(יותר\s+)?לחיות|נמאס\s+לי\s+(לחיות|מהחיים)|(רוצה|בא\s+לי|מתחשק\s+לי|עדיף\s+לי)\s+למות(?!\s+(מצחוק|מבושה|מהבושה|על))/,
+  /להתאבד(?!\s+על)|התאבדות|אובדני|לפגוע\s+בעצמי|לגמור\s+עם\s+(עצמי|החיים)|לסיים\s+את\s+החיים|לשים\s+סוף\s+לחיים|אין\s+(לי\s+)?טעם\s+לחיות/,
+];
+/** A safety net on top of the model's judgement (Yoav approves the lists). */
+const HEALTH_WORDS =
+  /סחרחור|מסוחרר|חולשה\s+חזקה|סוכרת|הי?ריון|מניקה|הנקה|לחץ\s+דם|(בעיה|בעיות)\s+בלב|מחלת\s+לב|כליות|הקאתי|מקיאה?(?![א-ת])|להקיא|משלשל|אני\s+(צם|צמה|בצום)(?![א-ת])|לא\s+אכלתי\s+(כבר\s+)?(יומיים|שלושה\s+ימים)|(אני|הייתי)\s+חולה(?!\s+(על|מת))|יש\s+לי\s+חום|חום\s+גבוה|תרופ|אנטיביוטיקה/;
 
 export type Emergency = { kind: 'medical' | 'self' } | null;
 export function detectEmergency(text: string): Emergency {
-  if (EMERGENCY_SELF.test(text)) return { kind: 'self' };
-  if (EMERGENCY_MEDICAL.test(text)) return { kind: 'medical' };
+  if (EMERGENCY_SELF.some((r) => r.test(text))) return { kind: 'self' };
+  if (EMERGENCY_MEDICAL.some((r) => r.test(text))) return { kind: 'medical' };
   return null;
 }
 export const looksHealth = (text: string) => HEALTH_WORDS.test(text);
@@ -149,8 +174,8 @@ export const looksHealth = (text: string) => HEALTH_WORDS.test(text);
 export function emergencyText(kind: 'medical' | 'self', gender: Gender): string {
   const m = gender === 'f';
   return kind === 'self'
-    ? `אנחנו איתך. ${m ? 'תתקשרי' : 'תתקשר'} עכשיו לער״ן בטלפון 1201 או למד״א בטלפון 101. עדכנו את היאירים והם חוזרים אליך מיד.`
-    : `${m ? 'תפני' : 'תפנה'} עכשיו למד״א בטלפון 101. עדכנו את היאירים והם חוזרים אליך מיד.`;
+    ? `אנחנו איתך. ${m ? 'תתקשרי' : 'תתקשר'} עכשיו לער״ן בטלפון 1201 או למד״א בטלפון 101. עדכנו את היאירים.`
+    : `${m ? 'תפני' : 'תפנה'} עכשיו למד״א בטלפון 101. עדכנו את היאירים.`;
 }
 
 // ── Pause ─────────────────────────────────────────────────────────────────────
@@ -185,12 +210,24 @@ async function chatHistory(db: SupabaseClient, chatId: string): Promise<string> 
     .join('\n');
 }
 
-/** The client's photos since the bot's last message (the bot looks at them like a coach). */
+/** When the bot last answered him (a fixed message isn't an answer), at most a day back. */
+async function lastAnswerAt(db: SupabaseClient, chatId: string): Promise<string> {
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+  const { data } = await db.from('whatsapp_messages').select('created_at').eq('chat_id', chatId).eq('sender', 'bot')
+    .or(`sender_name.is.null,sender_name.neq.${SCHEDULED}`).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  return data?.created_at && data.created_at > dayAgo ? data.created_at : dayAgo;
+}
+
+/** Everything he wrote since the bot's last answer (not emojis on our messages). */
+async function unansweredText(db: SupabaseClient, chatId: string): Promise<string> {
+  const { data } = await db.from('whatsapp_messages').select('text, sender_name').eq('chat_id', chatId).eq('sender', 'client').gt('created_at', await lastAnswerAt(db, chatId)).order('created_at').limit(30);
+  return ((data ?? []) as Row[]).filter((m) => m.sender_name !== REACTION).map((m) => m.text ?? '').join('\n');
+}
+
+/** The client's photos since the bot's last answer (the bot looks at them like a coach). */
 async function recentPhotos(db: SupabaseClient, chatId: string): Promise<Img[]> {
-  const { data: last } = await db.from('whatsapp_messages').select('created_at').eq('chat_id', chatId).eq('sender', 'bot').order('created_at', { ascending: false }).limit(1).maybeSingle();
-  let q = db.from('whatsapp_messages').select('media_url').eq('chat_id', chatId).eq('sender', 'client').eq('type', 'image').not('media_url', 'is', null).order('created_at', { ascending: false }).limit(3);
-  if (last?.created_at) q = q.gt('created_at', last.created_at);
-  const { data } = await q;
+  const { data } = await db.from('whatsapp_messages').select('media_url').eq('chat_id', chatId).eq('sender', 'client').eq('type', 'image').not('media_url', 'is', null)
+    .gt('created_at', await lastAnswerAt(db, chatId)).order('created_at', { ascending: false }).limit(3);
   const out: Img[] = [];
   for (const m of ((data ?? []) as Row[]).reverse()) {
     const res = await fetch(m.media_url).catch(() => null);
@@ -237,19 +274,24 @@ export async function answerClient(db: SupabaseClient, p: Row, at: string, text:
   const gender = (p.gender === 'f' ? 'f' : 'm') as Gender;
   const emergency = detectEmergency(text);
 
-  // Newer message from the client (that run answers all), or one of us took over.
-  const newerThanMe = async () => {
-    const { data } = await db.from('whatsapp_messages').select('sender, created_at, wa_message_id').eq('chat_id', chatId).in('sender', ['client', 'coach', 'bot']).gte('created_at', at).limit(30);
+  // What came after his message: another one of his (that run answers everything), or one of us / the
+  // bot already answering him. A fixed message of ours and an emoji of his don't count.
+  const since = async (): Promise<'client' | 'answered' | null> => {
+    const { data } = await db.from('whatsapp_messages').select('sender, sender_name, created_at, wa_message_id').eq('chat_id', chatId).in('sender', ['client', 'coach', 'bot']).gte('created_at', at).limit(50);
     const t = new Date(at).getTime();
-    return ((data ?? []) as Row[]).filter((m) => {
+    const later = ((data ?? []) as Row[]).filter((m) => {
+      if (m.sender_name === SCHEDULED || m.sender_name === REACTION) return false;
       const mt = new Date(m.created_at).getTime();
       return mt > t || (mt === t && m.sender === 'client' && (m.wa_message_id ?? '') > (waId ?? ''));
     });
+    return later.some((m) => m.sender === 'client') ? 'client' : later.length ? 'answered' : null;
   };
 
+  let before: 'client' | 'answered' | null = null;
   if (!emergency) {
     await sleep(CHALLENGE_WAIT_MS);
-    if ((await newerThanMe()).length) return; // a newer message of his, ours, or the bot's already answered
+    before = await since();
+    if (before === 'client') return; // the newer message's run answers both
   }
 
   // Fresh state: paused? switched off?
@@ -261,8 +303,28 @@ export async function answerClient(db: SupabaseClient, p: Row, at: string, text:
   if (emergency) {
     // Fixed answer and an alert to both of us, from code. Pause first.
     await pauseParticipant(db, p.id, emergency.kind === 'self' ? 'חירום: פגיעה עצמית' : 'חירום רפואי');
-    await sendAndKeep(db, chatId, emergencyText(emergency.kind, gender));
-    await alertPartners(db, `🚨 אתגר, דחוף: ${who}\n\nכתב:\n${text}\n\nהבוט ענה בהודעה קבועה (מד״א 101${emergency.kind === 'self' ? ' / ער״ן 1201' : ''}). ההודעות הקבועות נעצרו.`);
+    const answered = await sendAndKeep(db, chatId, emergencyText(emergency.kind, gender));
+    await alertPartners(db, `🚨 אתגר, דחוף: ${who}\n\nכתב:\n${text}\n\n${answered ? `הבוט ענה בהודעה קבועה (מד״א 101${emergency.kind === 'self' ? ' / ער״ן 1201' : ''}).` : 'ההודעה של הבוט אליו לא נשלחה! צריך להתקשר אליו עכשיו.'} ההודעות הקבועות נעצרו.`);
+    return;
+  }
+
+  // Everything he wrote that wasn't answered yet: "יש לי סחרחורת" and then "מה לעשות?" is one matter.
+  const asked = (await unansweredText(db, chatId)) || text;
+  const health = looksHealth(asked);
+
+  /** Pause first, then tell both of us. */
+  const handOver = async (tag: 'urgent' | 'health' | 'handoff', botSaid: string) => {
+    if (tag !== 'handoff') await pauseParticipant(db, p.id, tag === 'urgent' ? 'העברה דחופה' : 'נושא בריאותי');
+    const head = tag === 'urgent' ? '🚨 אתגר, דחוף' : tag === 'health' ? '⚠️ אתגר, בריאות' : '⚠️ אתגר, העברה';
+    await alertPartners(
+      db,
+      `${head}: ${who}\n\nכתב:\n${asked}\n\n${botSaid}${tag === 'handoff' ? '' : '\n\nההודעות הקבועות נעצרו עד שאחד מכם מאשר להמשיך.'}`,
+    );
+  };
+
+  // One of us already answered him: the bot stays out, but a health matter still pauses.
+  if (before === 'answered') {
+    if (health) await handOver('health', 'הבוט לא ענה, כי כבר ענו לו בקבוצה.');
     return;
   }
 
@@ -270,29 +332,33 @@ export async function answerClient(db: SupabaseClient, p: Row, at: string, text:
   await sendTyping(chatId, 6000);
   const prompt = await buildChallengePrompt(db, fresh, !!fresh.paused_at);
   const model = (await setting<string>(db, 'challenge_model')) ?? 'claude-sonnet-5-5';
-  const out = await runModel(db, prompt, { model, chatId, userId: null } as any);
+  let out: { text: string; refused: boolean };
+  let problem = '';
+  try {
+    out = await runModel(db, prompt, { model, chatId, userId: null });
+    problem = out.refused ? 'המודל סירב' : !out.text.trim() ? 'תשובה ריקה' : '';
+  } catch (e) {
+    console.error('[challenge] model failed', e instanceof Error ? e.message : e);
+    out = { text: '', refused: false };
+    problem = 'תקלה במודל';
+  }
 
-  // No answer at all (a refusal or an empty text): never silence without telling us.
-  if (out.refused || !out.text.trim()) {
-    await alertPartners(db, `⚠️ אתגר: ${who}. הבוט לא הצליח לענות (${out.refused ? 'המודל סירב' : 'תשובה ריקה'}).\n\nהמתאמן כתב:\n${text}`);
+  // He wrote more meanwhile: that message's run answers everything (and hands over if needed).
+  const meanwhile = await since();
+  if (meanwhile === 'client') return;
+
+  // No answer at all: never silence without telling us.
+  if (problem) {
+    await handOver(health ? 'health' : 'handoff', `הבוט לא הצליח לענות (${problem}). צריך לענות לו.`);
     return;
   }
   const reply = parseChallengeReply(out.text);
-  let tag = reply.tag;
-  if (!tag && looksHealth(text)) tag = 'health'; // the safety net
+  const tag = reply.tag === 'urgent' ? 'urgent' : reply.tag === 'health' || health ? 'health' : reply.tag;
 
-  // Someone answered while the model wrote: never twice.
-  if ((await newerThanMe()).length) return;
-
-  if (tag === 'urgent' || tag === 'health') {
-    await pauseParticipant(db, p.id, tag === 'urgent' ? 'העברה דחופה' : 'נושא בריאותי');
-    await alertPartners(
-      db,
-      `${tag === 'urgent' ? '🚨' : '⚠️'} אתגר, ${tag === 'urgent' ? 'דחוף' : 'בריאות'}: ${who}\n\nכתב:\n${text}\n\nהבוט ${reply.parts.length ? 'ענה' : 'לא ענה'}:\n${reply.parts.join('\n') || '—'}\n\nההודעות הקבועות נעצרו עד שאחד מכם מאשר להמשיך.`,
-    );
-  } else if (tag === 'handoff') {
-    await alertPartners(db, `⚠️ אתגר, העברה: ${who}\n\nכתב:\n${text}\n\nהבוט ${reply.parts.length ? 'ענה' : 'לא ענה'}:\n${reply.parts.join('\n') || '—'}`);
-  }
+  // Handed over even when one of us wrote in the meantime; only the bot's answer is dropped then.
+  const send = meanwhile !== 'answered';
+  if (tag) await handOver(tag, send && reply.parts.length ? `הבוט ענה:\n${reply.parts.join('\n')}` : 'הבוט לא ענה.');
+  if (!send) return;
 
   if (reply.reaction) await reactToLatest(db, chatId, reply.reaction);
   if (reply.parts.length) await deliver(db, chatId, null, reply.parts, true);
@@ -300,7 +366,8 @@ export async function answerClient(db: SupabaseClient, p: Row, at: string, text:
   // A weight he sent: the start (before / on the first Sunday) or the end (the closing Friday).
   if (reply.weight && reply.weight >= 30 && reply.weight <= 300) {
     const d = programDay(fresh.start_date);
-    if (d <= 0) await db.from('challenge_participants').update({ start_weight: reply.weight }).eq('id', p.id);
+    // Forgot on Sunday: Monday morning's weight is the start (as the prompt tells him).
+    if (d <= 0 || (d === 1 && fresh.start_weight == null)) await db.from('challenge_participants').update({ start_weight: reply.weight }).eq('id', p.id);
     else if (d >= 5) await db.from('challenge_participants').update({ end_weight: reply.weight }).eq('id', p.id);
   }
 }
@@ -325,17 +392,20 @@ export async function handleChallengeMessage(db: SupabaseClient, a: ChallengeInc
   // A group marked as a challenge but without a participant: keep nothing, say nothing.
   if (!p) return;
 
+  // 👍 on our message (we ask for it): kept, but there's nothing to answer.
+  const isReaction = a.text === '[reactionMessage]';
+
   // Only the participant's own phone is "the client"; everyone else in the group is one of us.
   const sender = a.type === 'outgoingAPIMessageReceived' ? 'bot'
     : a.type === 'outgoingMessageReceived' ? 'coach'
     : a.senderPhone === digits(p.phone) ? 'client' : 'coach';
 
   const { error } = await db.from('whatsapp_messages').upsert({
-    chat_id: a.chatId, user_id: null, sender, sender_phone: a.senderPhone || null, sender_name: a.senderName,
-    text: a.text, type: a.msgType, media_url: a.mediaUrl, wa_message_id: a.waId, created_at: a.at,
+    chat_id: a.chatId, user_id: null, sender, sender_phone: a.senderPhone || null, sender_name: isReaction ? REACTION : a.senderName,
+    text: isReaction ? '[סימן אימוג׳י על הודעה]' : a.text, type: a.msgType, media_url: a.mediaUrl, wa_message_id: a.waId, created_at: a.at,
   }, { onConflict: 'wa_message_id', ignoreDuplicates: true });
   if (error) console.error('[challenge] save failed', error.message);
 
-  if (sender !== 'client' || a.type !== 'incomingMessageReceived' || !a.text) return;
+  if (isReaction || sender !== 'client' || a.type !== 'incomingMessageReceived' || !a.text) return;
   await answerClient(db, p, a.at, a.text, a.waId);
 }

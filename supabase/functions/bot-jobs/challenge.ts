@@ -50,9 +50,10 @@ async function sentId(db: SupabaseClient, participantId: string, kind: string, d
   return (data?.wa_message_id as string | undefined) ?? null;
 }
 
-/** Did the client write anything after this moment? */
+/** Did the client write anything after this moment? (An emoji on our message isn't an answer.) */
 async function clientWroteAfter(db: SupabaseClient, chatId: string, since: string): Promise<boolean> {
-  const { data } = await db.from('whatsapp_messages').select('id').eq('chat_id', chatId).eq('sender', 'client').gt('created_at', since).limit(1);
+  const { data } = await db.from('whatsapp_messages').select('id').eq('chat_id', chatId).eq('sender', 'client')
+    .or('sender_name.is.null,sender_name.neq.reaction').gt('created_at', since).limit(1);
   return (data ?? []).length > 0;
 }
 
@@ -66,33 +67,33 @@ async function sendOne(db: SupabaseClient, p: Row, s: Row): Promise<{ id: string
   switch (s.kind) {
     case 'opening': {
       const friday = israelNow(now).weekday === 5;
-      return { id: await sendAndKeep(db, chat, opening(gender, p.first_name, friday)) };
+      return { id: await sendAndKeep(db, chat, opening(gender, p.first_name, friday), null, true) };
     }
     case 'day1_tasks': {
-      const id = await sendAndKeep(db, chat, DAY1_TASKS);
-      if (id) await sendAndKeep(db, chat, weighFirstEve(gender));
+      const id = await sendAndKeep(db, chat, DAY1_TASKS, null, true);
+      if (id) await sendAndKeep(db, chat, weighFirstEve(gender), null, true);
       return { id };
     }
     case 'weigh_first':
-      return { id: await sendAndKeep(db, chat, weighFirstMorning(gender)) };
+      return { id: await sendAndKeep(db, chat, weighFirstMorning(gender), null, true) };
     case 'eve':
-      return { id: await sendAndKeep(db, chat, eveningMessage(s.day, gender)) };
+      return { id: await sendAndKeep(db, chat, eveningMessage(s.day, gender), null, true) };
     case 'noon': {
       // A reply to yesterday evening's message (the one that has the list of habits).
       const quoted = s.day === 0 ? await sentId(db, p.id, 'day1_tasks', 0) : await sentId(db, p.id, 'eve', s.day - 1);
-      return { id: await sendAndKeep(db, chat, noonReminder(s.day, gender), quoted) };
+      return { id: await sendAndKeep(db, chat, noonReminder(s.day, gender), quoted, true) };
     }
     case 'weigh_final':
-      return { id: await sendAndKeep(db, chat, weighFinalMorning(gender)) };
+      return { id: await sendAndKeep(db, chat, weighFinalMorning(gender), null, true) };
     case 'weigh_chase': {
       const base = await db.from('challenge_schedule').select('sent_at').eq('participant_id', p.id).eq('kind', 'weigh_final').maybeSingle();
       const since = (base.data?.sent_at as string | undefined) ?? s.due_at;
       if (p.end_weight != null || (await clientWroteAfter(db, chat, since))) return { id: null, skip: 'answered' };
-      return { id: await sendAndKeep(db, chat, WEIGH_CHASE) };
+      return { id: await sendAndKeep(db, chat, WEIGH_CHASE, null, true) };
     }
     case 'finish_check': {
       if (p.end_weight != null) return { id: null, skip: 'finish sent by weight' };
-      const id = await sendAndKeep(db, chat, FINISH_NO_WEIGHT);
+      const id = await sendAndKeep(db, chat, FINISH_NO_WEIGHT, null, true);
       if (id) await sendSummary(db, p);
       return { id };
     }
@@ -115,13 +116,15 @@ async function maybeFinish(db: SupabaseClient, p: Row) {
   const { data: already } = await db.from('challenge_schedule').select('id').eq('participant_id', p.id).eq('kind', 'finish').maybeSingle();
   if (already) return;
   const { data: ready } = await db.from('challenge_schedule').select('status').eq('participant_id', p.id).eq('kind', 'weigh_final').maybeSingle();
-  if (ready?.status !== 'sent') return; // the closing weighing was not asked yet
+  // Not before the closing weighing's time (also when that message itself was skipped, e.g. a pause).
+  if (!ready || ready.status === 'pending' || ready.status === 'sending') return;
   // Claim first.
   const { error } = await db.from('challenge_schedule').insert({ participant_id: p.id, kind: 'finish', day: 0, due_at: new Date().toISOString(), status: 'sending' });
   if (error) return; // another run took it
   const gender = (p.gender === 'f' ? 'f' : 'm') as Gender;
   const lost = p.start_weight != null && p.end_weight < p.start_weight;
-  const id = await sendAndKeep(db, p.chat_id, lost ? FINISH_LOST : finishNoLoss(gender));
+  // No start weight: we don't know, so nothing about "no loss".
+  const id = await sendAndKeep(db, p.chat_id, lost || p.start_weight == null ? FINISH_LOST : finishNoLoss(gender), null, true);
   await db.from('challenge_schedule').update({ status: id ? 'sent' : 'failed', wa_message_id: id, sent_at: id ? new Date().toISOString() : null }).eq('participant_id', p.id).eq('kind', 'finish');
   if (id) {
     await sendSummary(db, p);
@@ -136,30 +139,57 @@ async function maybeFinish(db: SupabaseClient, p: Row) {
  * through Green API and the participant's rows. One group per tick (Green API: one every 5 minutes).
  */
 async function openRequested(db: SupabaseClient) {
-  const req = await setting<Row>(db, 'challenge_open_request');
-  if (!req || req.done) return;
-  const part = req.participant as Row;
+  const key = 'challenge_open_request';
+  const req = await setting<Row>(db, key);
+  if (!req || req.done || req.state) return;
+  const save = (value: Row) => db.from('bot_settings').update({ value }).eq('key', key);
+  // Claimed before the call, and never tried again by itself: a group that did open but whose answer
+  // was lost must not open again and again (WhatsApp blocks numbers for that, and all our bots use it).
+  const { data: mine } = await save({ ...req, state: 'opening', at: new Date().toISOString() }).is('value->>state', null).select('key');
+  if (!mine?.length) return;
+  const fail = async (why: string, extra: Row = {}) => {
+    console.error('[challenge] open failed', why);
+    await save({ ...req, ...extra, state: 'failed', error: why, at: new Date().toISOString() });
+    await alertPartners(db, `⚠️ אתגר: פתיחת הקבוצה "${req.name}" נכשלה. לא ננסה שוב לבד. בדקו בוואטסאפ אם הקבוצה בכל זאת נפתחה.`);
+  };
+
+  const part = (req.participant ?? {}) as Row;
   const phones = ((req.phones ?? []) as string[]).map(digits).filter(Boolean);
+  if (!req.name || !phones.length || !part.first_name || !part.phone || !part.start_date) return await fail('missing details');
   const res = await fetch(greenUrl('createGroup'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ groupName: req.name, chatIds: phones.map((p) => `${p}@c.us`) }),
   }).catch(() => null);
   const body = res ? ((await res.json().catch(() => ({}))) as Row) : {};
-  if (!res?.ok || !body.chatId) {
-    console.error('[challenge] createGroup failed', res?.status, JSON.stringify(body));
-    await db.from('bot_settings').upsert({ key: 'challenge_open_request', value: { ...req, error: `createGroup ${res?.status ?? 'no response'}`, tried_at: new Date().toISOString() } });
-    return;
-  }
+  if (!res?.ok || !body.chatId) return await fail(`createGroup ${res?.status ?? 'no response'}`);
   const chatId = body.chatId as string;
-  await db.from('whatsapp_groups').upsert({ chat_id: chatId, name: req.name, user_id: null, kind: 'challenge', bot_enabled: true, draft_mode: false }, { onConflict: 'chat_id' });
-  await db.from('challenge_participants').upsert({
+  const opened = { chat_id: chatId, invite: body.groupInviteLink ?? null };
+  const g = await db.from('whatsapp_groups').upsert({ chat_id: chatId, name: req.name, user_id: null, kind: 'challenge', bot_enabled: true, draft_mode: false }, { onConflict: 'chat_id' });
+  if (g.error) return await fail(`group row: ${g.error.message}`, opened);
+  const q = await db.from('challenge_participants').upsert({
     chat_id: chatId, first_name: part.first_name, full_name: part.full_name ?? null, gender: part.gender ?? null, phone: digits(part.phone),
     hardest: part.hardest ?? null, start_weight: part.start_weight ?? null, start_date: part.start_date, is_test: !!part.is_test,
     group_opened_at: new Date().toISOString(),
   }, { onConflict: 'chat_id' });
-  await db.from('bot_settings').upsert({ key: 'challenge_open_request', value: { done: true, chat_id: chatId, invite: body.groupInviteLink ?? null, at: new Date().toISOString() } });
+  if (q.error) return await fail(`participant row: ${q.error.message}`, opened);
+  await save({ done: true, state: 'done', ...opened, at: new Date().toISOString() });
   await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.`);
+}
+
+// ── Silent for two days ──────────────────────────────────────────────────────
+
+/** He hasn't written (or marked 👍) for 48 hours, during the 5 days: we're told, once. */
+async function alertIfSilent(db: SupabaseClient, p: Row) {
+  const now = Date.now();
+  const from = atIsrael(p.start_date, '06:00').getTime();
+  if (p.paused_at || now < from + 48 * 60 * MIN || now > atIsrael(addDays(p.start_date, 5), '15:00').getTime()) return;
+  const { data: last } = await db.from('whatsapp_messages').select('created_at').eq('chat_id', p.chat_id).eq('sender', 'client').order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (now - Math.max(from, last ? new Date(last.created_at).getTime() : 0) < 48 * 60 * MIN) return;
+  // The unique key: only one alert for each participant.
+  const { error } = await db.from('challenge_schedule').insert({ participant_id: p.id, kind: 'silent_alert', day: 0, due_at: new Date().toISOString(), status: 'sent', sent_at: new Date().toISOString() });
+  if (error) return;
+  await alertPartners(db, `⚠️ אתגר: ${p.full_name || p.first_name}${p.is_test ? ' (קבוצת בדיקה)' : ''} לא ענה כבר יומיים.`);
 }
 
 // ── The tick ─────────────────────────────────────────────────────────────────
@@ -167,7 +197,7 @@ async function openRequested(db: SupabaseClient) {
 export async function challengeTick(db: SupabaseClient) {
   const result = { opened: false, sent: 0, skipped: 0, expired: 0, failed: 0 };
   const hadRequest = await setting<Row>(db, 'challenge_open_request');
-  if (hadRequest && !hadRequest.done) {
+  if (hadRequest && !hadRequest.done && !hadRequest.state) {
     await openRequested(db);
     result.opened = true;
   }
@@ -178,6 +208,7 @@ export async function challengeTick(db: SupabaseClient) {
     if (!group || group.kind !== 'challenge') continue;
     await ensureSchedule(db, p);
     await maybeFinish(db, p);
+    if (group.bot_enabled && !group.draft_mode) await alertIfSilent(db, p);
 
     // What is due now: anything older than STALE_MS is dropped, not sent.
     const now = Date.now();

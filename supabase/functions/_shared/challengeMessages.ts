@@ -231,7 +231,8 @@ export function finishSummary(
   end: number | null,
 ): string {
   const who = `${fullName} ${g(gender, 'סיים', 'סיימה')} את הליווי.`;
-  if (start == null || end == null) return `${who} משקל: לא נמסר משקל סיום. להוסיף לטבלת הלידים.`;
+  if (end == null) return `${who} משקל: לא נמסר משקל סיום. להוסיף לטבלת הלידים.`;
+  if (start == null) return `${who} סוף: ${end}. לא נמסר משקל התחלה. להוסיף לטבלת הלידים.`;
   const diff = Math.round((end - start) * 10) / 10;
   const change = diff < 0 ? `ירד ${Math.abs(diff)}`.replace('ירד', g(gender, 'ירד', 'ירדה')) : diff === 0 ? 'ללא שינוי' : `עלה ${diff}`.replace('עלה', g(gender, 'עלה', 'עלתה'));
   return `${who} התחלה: ${start}, סוף: ${end}, שינוי: ${change} קילו. להוסיף לטבלת הלידים.`;
