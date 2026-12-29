@@ -150,6 +150,12 @@ test('start weight on Monday, and not over an existing one', async () => {
   reset({ start_weight: 90 }); model = () => 'קיבלנו\n[משקל 82.4]'; await say('82.4'); ok(P().start_weight === 90, 'kept');
 });
 
+test('the test list runs, sends nothing and marks what is wrong', async () => {
+  const { challengeEval } = await import('../functions/bot-jobs/challengeEval.ts');
+  reset(); model = () => 'טוב\n[העבר דחוף]'; const r: any = await challengeEval(db);
+  ok(r.total === 39 && r.wrong === 29 && !sent.length && T.whatsapp_messages.length === 0, JSON.stringify(r));
+});
+
 const open = () => ({ key: 'challenge_open_request', value: { name: 'בדיקה', phones: [LUZON, ZIGGER], participant: { first_name: 'יאיר', phone: LUZON, start_date: addDays(today, 3), is_test: true } } });
 const req = () => T.bot_settings.find((s) => s.key === 'challenge_open_request').value;
 test('opening a group: once', async () => { reset(); T.challenge_participants = []; T.whatsapp_groups = []; T.bot_settings.push(open()); await challengeTick(db); await challengeTick(db); ok(createCalls === 1 && req().done && T.whatsapp_groups[0].kind === 'challenge' && T.challenge_participants.length === 1, 'opened'); });

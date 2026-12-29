@@ -242,9 +242,13 @@ async function recentPhotos(db: SupabaseClient, chatId: string): Promise<Img[]> 
   return out;
 }
 
-export async function buildChallengePrompt(db: SupabaseClient, p: Row, paused: boolean): Promise<PromptParts> {
+/** The partners' choice (29.12.2026): the same model as the clients' bot. */
+export const challengeModel = async (db: SupabaseClient) => (await setting<string>(db, 'challenge_model')) ?? 'gpt-6.1-terra';
+
+/** testChat: a conversation given as text, instead of the group's (challengeEval.ts). */
+export async function buildChallengePrompt(db: SupabaseClient, p: Row, paused: boolean, testChat?: string): Promise<PromptParts> {
   const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const [history, images] = await Promise.all([chatHistory(db, p.chat_id), recentPhotos(db, p.chat_id)]);
+  const [history, images] = testChat != null ? [testChat, [] as Img[]] : await Promise.all([chatHistory(db, p.chat_id), recentPhotos(db, p.chat_id)]);
   const facts = [
     `שם: ${p.first_name}`,
     `מגדר: ${p.gender === 'f' ? 'אישה' : p.gender === 'm' ? 'גבר' : 'לא ידוע (נוסח שמתאים לשניהם)'}`,
@@ -331,7 +335,7 @@ export async function answerClient(db: SupabaseClient, p: Row, at: string, text:
   await readChat(chatId);
   await sendTyping(chatId, 6000);
   const prompt = await buildChallengePrompt(db, fresh, !!fresh.paused_at);
-  const model = (await setting<string>(db, 'challenge_model')) ?? 'claude-sonnet-5-5';
+  const model = await challengeModel(db);
   let out: { text: string; refused: boolean };
   let problem = '';
   try {

@@ -85,5 +85,5 @@ INSERT INTO public.bot_settings (key, value)
 VALUES
   ('challenge_alert_phones', '["972506565742", "972586678676"]'::jsonb),
   ('challenge_summary_phone', '"972586678676"'::jsonb),
-  ('challenge_model', '"claude-sonnet-5-5"'::jsonb)
+  ('challenge_model', '"gpt-6.1-terra"'::jsonb)
 ON CONFLICT (key) DO NOTHING;
