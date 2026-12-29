@@ -3,6 +3,7 @@
 // own settings), and the hand-off alert.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
+import { recordSendFailure } from './sendFailures.ts';
 
 const GREEN_API_URL = Deno.env.get('GREEN_API_URL') ?? '';
 const ID_INSTANCE = Deno.env.get('GREEN_ID_INSTANCE') ?? '';
@@ -33,7 +34,10 @@ export async function sendMessage(chatId: string, message: string): Promise<stri
     body: JSON.stringify({ chatId, message }),
   }).catch(() => null);
   if (!res?.ok) {
-    console.error('[wa] sendMessage failed', res?.status, res ? await res.text() : '');
+    const error = res ? await res.text().catch(() => '') : '';
+    console.error('[wa] sendMessage failed', res?.status, error);
+    // We're told about it in the app (push-notification, 'send_failures').
+    await recordSendFailure({ chat_id: chatId, status: res?.status ?? 0, error, source: 'bot', text: message });
     return null;
   }
   const data = (await res.json().catch(() => ({}))) as { idMessage?: string };
