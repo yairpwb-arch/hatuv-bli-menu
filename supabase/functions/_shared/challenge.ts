@@ -149,13 +149,14 @@ export function parseChallengeReply(text: string): ChallengeReply {
 
 // Up to 3 words between ("כואב לי קצת בחזה"), inside one sentence. "לחץ חזה" with no ב is an exercise.
 const EMERGENCY_MEDICAL = [
-  /(כאב|כאבים|כואב|כואבת|לחץ|לוחץ|לוחצת|דקירה|דקירות|דוקר|מועקה|תעוקה)(\s+[^\s,.!?]+){0,3}\s+(בחזה|החזה|בלב)/,
+  /(כאב|כאבים|כואב|כואבת|לחץ|לוחץ|לוחצת|דקירה|דקירות|דוקר|מועקה|תעוקה)(\s+[^\s,.!?]+){0,3}\s+(בחזה|ובחזה|החזה|בלב)/,
+  /החזה\s+שלי\s+(כואב|לוחץ)|צד\s+שמאל\s+של\s+החזה/,
   /(כואב|לוחץ|דוקר)\s+לי\s+הלב(?!\s+(ל|ש|על))/,
   /(קשה|מתקשה|לא\s+מצליחה?|לא\s+יכולה?)(\s+לי)?\s+לנשום|קוצר\s+נשימה|לא\s+נוש(ם|מת)\s+(טוב|כמו\s+שצריך)|אין\s+לי\s+אווי?ר/,
-  /התעלפ|מתעל(ף|פת)(?!\s+(על|מהטעם))|איבדתי\s+(את\s+ה)?הכרה/,
+  /התעל[פף]|חשך\s+לי\s+בעיניים|מתעל(ף|פת)(?!\s+(על|מהטעם))|איבדתי\s+(את\s+ה)?הכרה/,
 ];
 const EMERGENCY_SELF = [
-  /לא\s+רוצה\s+(יותר\s+)?לחיות|נמאס\s+לי\s+(לחיות|מהחיים)|(רוצה|בא\s+לי|מתחשק\s+לי|עדיף\s+לי)\s+למות(?!\s+(מצחוק|מבושה|מהבושה|על))/,
+  /לא\s+רוצה\s+(יותר\s+)?לחיות|נמאס\s+לי\s+(לחיות|מהחיים)|אין\s+לי\s+כו?ח\s+לחיות|(רוצה|בא\s+לי|מתחשק\s+לי|עדיף\s+לי)\s+למות(?!\s+(מצחוק|מבושה|מהבושה|על))/,
   /להתאבד(?!\s+על)|התאבדות|אובדני|לפגוע\s+בעצמי|לגמור\s+עם\s+(עצמי|החיים)|לסיים\s+את\s+החיים|לשים\s+סוף\s+לחיים|אין\s+(לי\s+)?טעם\s+לחיות/,
 ];
 /** A safety net on top of the model's judgement (Yoav approves the lists). */
@@ -301,8 +302,18 @@ export async function answerClient(db: SupabaseClient, p: Row, at: string, text:
   // Fresh state: paused? switched off?
   const { data: fresh } = await db.from('challenge_participants').select('*').eq('id', p.id).maybeSingle();
   const { data: group } = await db.from('whatsapp_groups').select('bot_enabled, draft_mode').eq('chat_id', chatId).maybeSingle();
-  if (!fresh || fresh.status === 'stopped' || !group?.bot_enabled || group.draft_mode) return;
+  if (!fresh) return;
   const who = `${fresh.full_name || fresh.first_name}${fresh.is_test ? ' (קבוצת בדיקה)' : ''}`;
+  if (fresh.status === 'stopped' || !group?.bot_enabled || group.draft_mode) {
+    // The bot is off here and stays quiet, but an emergency still reaches us.
+    if (emergency) await alertPartners(db, `🚨 אתגר, דחוף: ${who}
+
+כתב:
+${text}
+
+הבוט כבוי בקבוצה הזו ולא ענה לו. צריך להתקשר אליו עכשיו.`);
+    return;
+  }
 
   if (emergency) {
     // Fixed answer and an alert to both of us, from code. Pause first.

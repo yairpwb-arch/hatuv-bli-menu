@@ -141,7 +141,14 @@ async function maybeFinish(db: SupabaseClient, p: Row) {
 async function openRequested(db: SupabaseClient) {
   const key = 'challenge_open_request';
   const req = await setting<Row>(db, key);
-  if (!req || req.done || req.state) return;
+  if (!req || req.done) return;
+  // Cut in the middle (e.g. Green API never answered): we're told, and it isn't tried again.
+  if (req.state === 'opening' && Date.now() - new Date(req.at).getTime() > 10 * MIN) {
+    const { data: mine } = await db.from('bot_settings').update({ value: { ...req, state: 'failed', error: 'cut in the middle' } }).eq('key', key).eq('value->>state', 'opening').select('key');
+    if (mine?.length) await alertPartners(db, `⚠️ אתגר: פתיחת הקבוצה "${req.name}" נקטעה באמצע. לא ננסה שוב לבד. בדקו בוואטסאפ אם הקבוצה נפתחה.`);
+    return;
+  }
+  if (req.state) return;
   const save = (value: Row) => db.from('bot_settings').update({ value }).eq('key', key);
   // Claimed before the call, and never tried again by itself: a group that did open but whose answer
   // was lost must not open again and again (WhatsApp blocks numbers for that, and all our bots use it).
@@ -197,7 +204,7 @@ async function alertIfSilent(db: SupabaseClient, p: Row) {
 export async function challengeTick(db: SupabaseClient) {
   const result = { opened: false, sent: 0, skipped: 0, expired: 0, failed: 0 };
   const hadRequest = await setting<Row>(db, 'challenge_open_request');
-  if (hadRequest && !hadRequest.done && !hadRequest.state) {
+  if (hadRequest && !hadRequest.done && hadRequest.state !== 'failed') {
     await openRequested(db);
     result.opened = true;
   }

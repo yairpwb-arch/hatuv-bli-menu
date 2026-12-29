@@ -99,8 +99,8 @@ const ok = (c: any, m: string) => { if (!c) throw new Error(`${m}\n${JSON.string
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 
 test('emergencies are recognized', () => {
-  for (const s of ['יש לי לחץ בחזה', 'כואב לי בחזה', 'כואב לי החזה', 'כואב לי קצת בחזה', 'לוחץ לי בחזה', 'יש לי כאבים חזקים בחזה', 'קשה לנשום', 'קשה לי לנשום', 'אני לא נושם טוב', 'אני לא מצליחה לנשום', 'התעלפתי', 'אני מתעלף', 'אני מתעלפת', 'כמעט התעלפתי', 'איבדתי את ההכרה', 'כואב לי הלב']) ok(detectEmergency(s)?.kind === 'medical', s);
-  for (const s of ['אני לא רוצה לחיות', 'נמאס לי לחיות', 'בא לי למות', 'אני רוצה למות', 'יש לי מחשבות אובדניות', 'לפגוע בעצמי', 'אני רוצה להתאבד', 'אין טעם לחיות']) ok(detectEmergency(s)?.kind === 'self', s);
+  for (const s of ['יש לי לחץ בחזה', 'כואב לי בחזה', 'כואב לי החזה', 'כואב לי קצת בחזה', 'לוחץ לי בחזה', 'יש לי כאבים חזקים בחזה', 'קשה לנשום', 'קשה לי לנשום', 'אני לא נושם טוב', 'אני לא מצליחה לנשום', 'התעלפתי', 'אני מתעלף', 'אני מתעלפת', 'כמעט התעלפתי', 'איבדתי את ההכרה', 'כואב לי הלב', 'אני עומד להתעלף', 'כואב לי בצד שמאל של החזה', 'החזה שלי לוחץ', 'חשך לי בעיניים']) ok(detectEmergency(s)?.kind === 'medical', s);
+  for (const s of ['אני לא רוצה לחיות', 'נמאס לי לחיות', 'בא לי למות', 'אני רוצה למות', 'יש לי מחשבות אובדניות', 'לפגוע בעצמי', 'אני רוצה להתאבד', 'אין טעם לחיות', 'אין לי כוח לחיות']) ok(detectEmergency(s)?.kind === 'self', s);
 });
 test('ordinary messages are not emergencies', () => {
   for (const s of ['אני קצת מבולבל מהמשימות', 'מבולבלת עם השעות, מתי אוכלים?', 'עשיתי היום לחץ חזה ורגליים', 'לחיצת חזה', 'אכלתי חזה עוף', 'היה לחץ בעבודה, אכלתי בחוץ', 'מת מרעב', 'לא להתאבד על זה', 'כואב לי הלב לזרוק אוכל', 'רוצה למות מצחוק', 'אני מתעלף על המתכון הזה']) ok(!detectEmergency(s), s);
@@ -144,7 +144,8 @@ test('the model breaks or is empty: we are told', async () => {
   reset(); model = () => ''; await say('מותר קפה?'); ok(alerts().length === 2, 'empty');
 });
 test('paused: he is answered, and the model knows', async () => { reset({ paused_at: new Date().toISOString(), paused_reason: 'נושא בריאותי' }); await say('מותר קפה?'); ok(toGroup().length === 1 && modelInput.includes('עצורות'), 'paused'); });
-test('switched off: nothing', async () => { reset(); T.whatsapp_groups[0].bot_enabled = false; await say('מותר קפה?'); await say('כואב לי בחזה'); ok(!sent.length, 'off'); });
+test('switched off: quiet, but an emergency reaches us', async () => { reset(); T.whatsapp_groups[0].bot_enabled = false; await say('מותר קפה?'); ok(!sent.length, 'off'); await say('כואב לי בחזה'); ok(!toGroup().length && alerts().length === 2, 'told'); });
+test('opening cut in the middle: told once, not tried again', async () => { reset(); T.challenge_participants = []; T.bot_settings.push(open()); Object.assign(req(), { state: 'opening', at: new Date(Date.now() - 20 * 60_000).toISOString() }); await challengeTick(db); await challengeTick(db); ok(createCalls === 0 && req().state === 'failed' && alerts().length === 2, 'cut'); });
 test('start weight on Monday, and not over an existing one', async () => {
   reset(); model = () => 'קיבלנו\n[משקל 82.4]'; await say('82.4'); ok(P().start_weight === 82.4, 'monday');
   reset({ start_weight: 90 }); model = () => 'קיבלנו\n[משקל 82.4]'; await say('82.4'); ok(P().start_weight === 90, 'kept');
