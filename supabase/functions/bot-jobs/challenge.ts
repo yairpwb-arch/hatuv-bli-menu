@@ -1,0 +1,213 @@
+// The challenge's fixed messages, for bot-jobs ({ job: 'challenge' }, every 5 minutes by pg_cron).
+// Each message is a row in challenge_schedule, CLAIMED (pending → sending) before it is sent, so a
+// second run can never send it twice; the pause is checked again right before every send; a message
+// that is more than 90 minutes late is dropped (after a pause nothing that piled up is sent).
+
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
+import { setting } from '../_shared/botkit.ts';
+import { digits } from '../_shared/wa.ts';
+import {
+  addDays, alertPartners, atIsrael, greenUrl, israelNow, sendAndKeep, sendChallengeText,
+} from '../_shared/challenge.ts';
+import {
+  DAY1_TASKS, FINISH_LOST, FINISH_NO_WEIGHT, WEIGH_CHASE, eveningMessage, finishNoLoss, finishSummary,
+  noonReminder, opening, weighFinalMorning, weighFirstEve, weighFirstMorning,
+} from '../_shared/challengeMessages.ts';
+import type { Gender } from '../_shared/challengeMessages.ts';
+
+type Row = Record<string, any>;
+const MIN = 60_000;
+/** A message later than this after its time is dropped. */
+const STALE_MS = 90 * MIN;
+
+// ── The schedule of one participant ──────────────────────────────────────────
+
+/** Creates every message of the 5 days (once; the unique key makes a second call harmless). */
+async function ensureSchedule(db: SupabaseClient, p: Row) {
+  const { count } = await db.from('challenge_schedule').select('id', { count: 'exact', head: true }).eq('participant_id', p.id);
+  if ((count ?? 0) > 0) return;
+  const S: string = p.start_date; // the first Sunday
+  const openAt = new Date(new Date(p.group_opened_at).getTime() + 60 * MIN);
+  const row = (kind: string, day: number, due: Date) => ({ participant_id: p.id, kind, day, due_at: due.toISOString() });
+  const rows = [
+    row('opening', 0, openAt),
+    // Saturday 20:00, but never before the opening message.
+    row('day1_tasks', 0, new Date(Math.max(atIsrael(addDays(S, -1), '20:00').getTime(), openAt.getTime() + 2 * MIN))),
+    row('weigh_first', 0, atIsrael(S, '06:00')),
+  ];
+  for (let d = 0; d < 5; d++) {
+    rows.push(row('noon', d, atIsrael(addDays(S, d), '12:00')));
+    rows.push(row('eve', d, atIsrael(addDays(S, d), '20:00')));
+  }
+  const fri = addDays(S, 5);
+  rows.push(row('weigh_final', 0, atIsrael(fri, '06:00')), row('weigh_chase', 0, atIsrael(fri, '12:00')), row('finish_check', 0, atIsrael(fri, '15:00')));
+  const { error } = await db.from('challenge_schedule').upsert(rows, { onConflict: 'participant_id,kind,day', ignoreDuplicates: true });
+  if (error) console.error('[challenge] schedule failed', error.message);
+}
+
+async function sentId(db: SupabaseClient, participantId: string, kind: string, day: number): Promise<string | null> {
+  const { data } = await db.from('challenge_schedule').select('wa_message_id').eq('participant_id', participantId).eq('kind', kind).eq('day', day).eq('status', 'sent').maybeSingle();
+  return (data?.wa_message_id as string | undefined) ?? null;
+}
+
+/** Did the client write anything after this moment? */
+async function clientWroteAfter(db: SupabaseClient, chatId: string, since: string): Promise<boolean> {
+  const { data } = await db.from('whatsapp_messages').select('id').eq('chat_id', chatId).eq('sender', 'client').gt('created_at', since).limit(1);
+  return (data ?? []).length > 0;
+}
+
+// ── Sending one scheduled message ─────────────────────────────────────────────
+
+/** Returns [the id of the first message sent, a note]; id null = failed. */
+async function sendOne(db: SupabaseClient, p: Row, s: Row): Promise<{ id: string | null; note?: string; skip?: string }> {
+  const chat = p.chat_id as string;
+  const gender = (p.gender === 'f' ? 'f' : 'm') as Gender;
+  const now = new Date();
+  switch (s.kind) {
+    case 'opening': {
+      const friday = israelNow(now).weekday === 5;
+      return { id: await sendAndKeep(db, chat, opening(gender, p.first_name, friday)) };
+    }
+    case 'day1_tasks': {
+      const id = await sendAndKeep(db, chat, DAY1_TASKS);
+      if (id) await sendAndKeep(db, chat, weighFirstEve(gender));
+      return { id };
+    }
+    case 'weigh_first':
+      return { id: await sendAndKeep(db, chat, weighFirstMorning(gender)) };
+    case 'eve':
+      return { id: await sendAndKeep(db, chat, eveningMessage(s.day, gender)) };
+    case 'noon': {
+      // A reply to yesterday evening's message (the one that has the list of habits).
+      const quoted = s.day === 0 ? await sentId(db, p.id, 'day1_tasks', 0) : await sentId(db, p.id, 'eve', s.day - 1);
+      return { id: await sendAndKeep(db, chat, noonReminder(s.day, gender), quoted) };
+    }
+    case 'weigh_final':
+      return { id: await sendAndKeep(db, chat, weighFinalMorning(gender)) };
+    case 'weigh_chase': {
+      const base = await db.from('challenge_schedule').select('sent_at').eq('participant_id', p.id).eq('kind', 'weigh_final').maybeSingle();
+      const since = (base.data?.sent_at as string | undefined) ?? s.due_at;
+      if (p.end_weight != null || (await clientWroteAfter(db, chat, since))) return { id: null, skip: 'answered' };
+      return { id: await sendAndKeep(db, chat, WEIGH_CHASE) };
+    }
+    case 'finish_check': {
+      if (p.end_weight != null) return { id: null, skip: 'finish sent by weight' };
+      const id = await sendAndKeep(db, chat, FINISH_NO_WEIGHT);
+      if (id) await sendSummary(db, p);
+      return { id };
+    }
+    default:
+      return { id: null, skip: 'unknown kind' };
+  }
+}
+
+/** The private message to Zigger: who finished, start, end, change. */
+async function sendSummary(db: SupabaseClient, p: Row) {
+  const phone = digits((await setting<string>(db, 'challenge_summary_phone')) ?? '');
+  const text = finishSummary(p.full_name || p.first_name, (p.gender === 'f' ? 'f' : 'm') as Gender, p.start_weight, p.end_weight);
+  if (phone) await sendChallengeText(`${phone}@c.us`, text);
+  else await alertPartners(db, text);
+}
+
+/** The closing weight arrived: the end message by the result, and the summary to Zigger. */
+async function maybeFinish(db: SupabaseClient, p: Row) {
+  if (p.end_weight == null || p.status !== 'active' || p.paused_at) return;
+  const { data: already } = await db.from('challenge_schedule').select('id').eq('participant_id', p.id).eq('kind', 'finish').maybeSingle();
+  if (already) return;
+  const { data: ready } = await db.from('challenge_schedule').select('status').eq('participant_id', p.id).eq('kind', 'weigh_final').maybeSingle();
+  if (ready?.status !== 'sent') return; // the closing weighing was not asked yet
+  // Claim first.
+  const { error } = await db.from('challenge_schedule').insert({ participant_id: p.id, kind: 'finish', day: 0, due_at: new Date().toISOString(), status: 'sending' });
+  if (error) return; // another run took it
+  const gender = (p.gender === 'f' ? 'f' : 'm') as Gender;
+  const lost = p.start_weight != null && p.end_weight < p.start_weight;
+  const id = await sendAndKeep(db, p.chat_id, lost ? FINISH_LOST : finishNoLoss(gender));
+  await db.from('challenge_schedule').update({ status: id ? 'sent' : 'failed', wa_message_id: id, sent_at: id ? new Date().toISOString() : null }).eq('participant_id', p.id).eq('kind', 'finish');
+  if (id) {
+    await sendSummary(db, p);
+    await db.from('challenge_participants').update({ status: 'finished' }).eq('id', p.id);
+  }
+}
+
+// ── Opening a group (from a one-off request in bot_settings) ─────────────────
+
+/**
+ * bot_settings.challenge_open_request = { name, phones: [..], participant: {...} } creates the group
+ * through Green API and the participant's rows. One group per tick (Green API: one every 5 minutes).
+ */
+async function openRequested(db: SupabaseClient) {
+  const req = await setting<Row>(db, 'challenge_open_request');
+  if (!req || req.done) return;
+  const part = req.participant as Row;
+  const phones = ((req.phones ?? []) as string[]).map(digits).filter(Boolean);
+  const res = await fetch(greenUrl('createGroup'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groupName: req.name, chatIds: phones.map((p) => `${p}@c.us`) }),
+  }).catch(() => null);
+  const body = res ? ((await res.json().catch(() => ({}))) as Row) : {};
+  if (!res?.ok || !body.chatId) {
+    console.error('[challenge] createGroup failed', res?.status, JSON.stringify(body));
+    await db.from('bot_settings').upsert({ key: 'challenge_open_request', value: { ...req, error: `createGroup ${res?.status ?? 'no response'}`, tried_at: new Date().toISOString() } });
+    return;
+  }
+  const chatId = body.chatId as string;
+  await db.from('whatsapp_groups').upsert({ chat_id: chatId, name: req.name, user_id: null, kind: 'challenge', bot_enabled: true, draft_mode: false }, { onConflict: 'chat_id' });
+  await db.from('challenge_participants').upsert({
+    chat_id: chatId, first_name: part.first_name, full_name: part.full_name ?? null, gender: part.gender ?? null, phone: digits(part.phone),
+    hardest: part.hardest ?? null, start_weight: part.start_weight ?? null, start_date: part.start_date, is_test: !!part.is_test,
+    group_opened_at: new Date().toISOString(),
+  }, { onConflict: 'chat_id' });
+  await db.from('bot_settings').upsert({ key: 'challenge_open_request', value: { done: true, chat_id: chatId, invite: body.groupInviteLink ?? null, at: new Date().toISOString() } });
+  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.`);
+}
+
+// ── The tick ─────────────────────────────────────────────────────────────────
+
+export async function challengeTick(db: SupabaseClient) {
+  const result = { opened: false, sent: 0, skipped: 0, expired: 0, failed: 0 };
+  const hadRequest = await setting<Row>(db, 'challenge_open_request');
+  if (hadRequest && !hadRequest.done) {
+    await openRequested(db);
+    result.opened = true;
+  }
+
+  const { data: participants } = await db.from('challenge_participants').select('*').eq('status', 'active');
+  for (const p of (participants ?? []) as Row[]) {
+    const { data: group } = await db.from('whatsapp_groups').select('bot_enabled, draft_mode, kind').eq('chat_id', p.chat_id).maybeSingle();
+    if (!group || group.kind !== 'challenge') continue;
+    await ensureSchedule(db, p);
+    await maybeFinish(db, p);
+
+    // What is due now: anything older than STALE_MS is dropped, not sent.
+    const now = Date.now();
+    await db.from('challenge_schedule').update({ status: 'expired', detail: 'late' }).eq('participant_id', p.id).eq('status', 'pending').lt('due_at', new Date(now - STALE_MS).toISOString());
+    const { data: due } = await db.from('challenge_schedule').select('*').eq('participant_id', p.id).eq('status', 'pending').lte('due_at', new Date(now).toISOString()).order('due_at');
+    for (const s of (due ?? []) as Row[]) {
+      // Re-read the pause and the bot's switches right before sending.
+      const { data: fresh } = await db.from('challenge_participants').select('*').eq('id', p.id).maybeSingle();
+      const { data: g2 } = await db.from('whatsapp_groups').select('bot_enabled, draft_mode').eq('chat_id', p.chat_id).maybeSingle();
+      if (!fresh || fresh.paused_at || fresh.status !== 'active' || !g2?.bot_enabled || g2.draft_mode) {
+        await db.from('challenge_schedule').update({ status: 'skipped', detail: fresh?.paused_at ? 'paused' : 'off' }).eq('id', s.id).eq('status', 'pending');
+        result.skipped++;
+        continue;
+      }
+      // Claim.
+      const { data: claimed } = await db.from('challenge_schedule').update({ status: 'sending' }).eq('id', s.id).eq('status', 'pending').select('id');
+      if (!claimed?.length) continue;
+      const out = await sendOne(db, fresh, s);
+      if (out.skip) {
+        await db.from('challenge_schedule').update({ status: 'skipped', detail: out.skip }).eq('id', s.id);
+        result.skipped++;
+      } else if (out.id) {
+        await db.from('challenge_schedule').update({ status: 'sent', wa_message_id: out.id, sent_at: new Date().toISOString() }).eq('id', s.id);
+        result.sent++;
+      } else {
+        await db.from('challenge_schedule').update({ status: 'failed', detail: 'send failed' }).eq('id', s.id);
+        result.failed++;
+        await alertPartners(db, `⚠️ אתגר: ההודעה "${s.kind}" ל${p.first_name} לא נשלחה (כשל בשליחה).`);
+      }
+    }
+  }
+  return result;
+}

@@ -28,6 +28,7 @@ import { setTodayTimes } from './schedule.ts';
 import { markLatestWatched } from './content.ts';
 import { learnFromGroup, privateLesson } from './lessons.ts';
 import { logUsage } from '../_shared/botkit.ts';
+import { handleChallengeMessage } from '../_shared/challenge.ts';
 import { TEST_GROUP_ID, alertHandoff, coachPhones, deliver, digits, mayTalk, reactToLatest, readChat, sendTyping, sleep } from '../_shared/wa.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -154,7 +155,7 @@ async function handle(body: any) {
   }
 
   const isTest = !!TEST_GROUP_ID && chatId === TEST_GROUP_ID;
-  const { data: group } = await supabase.from('whatsapp_groups').select('chat_id, user_id, bot_enabled, draft_mode').eq('chat_id', chatId).maybeSingle();
+  const { data: group } = await supabase.from('whatsapp_groups').select('chat_id, user_id, bot_enabled, draft_mode, kind').eq('chat_id', chatId).maybeSingle();
   // A chat that isn't a trainee's group (and isn't the test group): nothing is kept.
   if (!group && !isTest) return;
   const userId: string | null = group?.user_id ?? null;
@@ -167,6 +168,15 @@ async function handle(body: any) {
   }
   // A photo without a caption still has content to answer.
   if (msg.type === 'image' && !msg.text) msg.text = '[תמונה]';
+
+  // A challenge group (5-day coaching): its own path, before any of the coaching code (lessons, rules,
+  // the app's actions). It never reaches the code below.
+  if (group?.kind === 'challenge') {
+    await handleChallengeMessage(supabase, {
+      chatId, type, senderPhone, senderName, text: msg.text, msgType: msg.type, mediaUrl: msg.mediaUrl, waId, at,
+    });
+    return;
+  }
 
   // Who wrote it.
   let sender: MessageRow['sender'];

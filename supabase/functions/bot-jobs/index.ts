@@ -20,6 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { claudeUsage, embed, logUsage, vectorLiteral } from '../_shared/botkit.ts';
 import { buildPrompt, runModel } from '../whatsapp-webhook/brain.ts';
 import { proactive, replies } from './talk.ts';
+import { challengeTick } from './challenge.ts';
 import { approveDraft, jobPlans, startBuild } from '../whatsapp-webhook/planBuilder.ts';
 
 type Row = Record<string, any>;
@@ -348,6 +349,7 @@ Deno.serve(async (req) => {
     if (job === 'replies') return json(await replies(db));
     if (job === 'proactive') return json(await proactive(db));
     if (job === 'plans') return json(await jobPlans(db));
+    if (job === 'challenge') return json(await challengeTick(db));
     if (job === 'build_plan' && body.user_id) {
       // The first plan if there are no workout days yet, else a request (add / replace days).
       // The latest plan, on or off (the first plan the bot built waits switched off).
