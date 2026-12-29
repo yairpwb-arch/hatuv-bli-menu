@@ -157,6 +157,8 @@ test('the test list runs, sends nothing and marks what is wrong', async () => {
   ok(r.total === 39 && r.wrong === 29 && !sent.length && T.whatsapp_messages.length === 0, JSON.stringify(r));
 });
 
+test('a group opened mid-week is not silent yet', async () => { reset({ group_opened_at: new Date().toISOString() }, -3); due('eve', 9, 9999, { status: 'sent' }); await challengeTick(db); ok(!alerts().length, 'new'); });
+
 const open = () => ({ key: 'challenge_open_request', value: { name: 'בדיקה', phones: [LUZON, ZIGGER], participant: { first_name: 'יאיר', phone: LUZON, start_date: addDays(today, 3), is_test: true } } });
 const req = () => T.bot_settings.find((s) => s.key === 'challenge_open_request').value;
 test('opening a group: once', async () => { reset(); T.challenge_participants = []; T.whatsapp_groups = []; T.bot_settings.push(open()); await challengeTick(db); await challengeTick(db); ok(createCalls === 1 && req().done && T.whatsapp_groups[0].kind === 'challenge' && T.challenge_participants.length === 1, 'opened'); });
