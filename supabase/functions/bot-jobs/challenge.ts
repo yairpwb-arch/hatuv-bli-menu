@@ -5,6 +5,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { setting } from '../_shared/botkit.ts';
+import { LOGO_JPG } from '../_shared/challengeLogo.ts';
 import { digits } from '../_shared/wa.ts';
 import {
   addDays, alertPartners, atIsrael, greenUrl, israelNow, sendAndKeep, sendChallengeText,
@@ -132,6 +133,28 @@ async function maybeFinish(db: SupabaseClient, p: Row) {
   }
 }
 
+// ── The group's picture ──────────────────────────────────────────────────────
+
+/** Our logo as the group's picture. A failure doesn't matter to the client: it's only logged. */
+async function setLogo(chatId: string): Promise<boolean> {
+  const form = new FormData();
+  form.append('groupId', chatId);
+  form.append('file', new Blob([Uint8Array.from(atob(LOGO_JPG), (c) => c.charCodeAt(0))], { type: 'image/jpeg' }), 'logo.jpg');
+  const res = await fetch(greenUrl('setGroupPicture'), { method: 'POST', body: form }).catch(() => null);
+  const body = res ? ((await res.json().catch(() => ({}))) as Row) : {};
+  const ok = !!res?.ok && body.setGroupPicture === true;
+  console.log(`[challenge] logo ${chatId}: ${ok ? 'set' : `failed ${res?.status ?? ''} ${body.reason ?? body.message ?? ''}`}`);
+  return ok;
+}
+
+/** The logo for the groups that are already open ({ job: 'challenge_logo' }, by hand). */
+export async function challengeLogo(db: SupabaseClient) {
+  const { data } = await db.from('challenge_participants').select('chat_id').eq('status', 'active');
+  const result: Record<string, boolean> = {};
+  for (const p of (data ?? []) as Row[]) result[p.chat_id] = await setLogo(p.chat_id);
+  return result;
+}
+
 // ── Opening a group (from a one-off request in bot_settings) ─────────────────
 
 /**
@@ -181,7 +204,8 @@ async function openRequested(db: SupabaseClient) {
   }, { onConflict: 'chat_id' });
   if (q.error) return await fail(`participant row: ${q.error.message}`, opened);
   await save({ done: true, state: 'done', ...opened, at: new Date().toISOString() });
-  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.`);
+  const logo = await setLogo(chatId);
+  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.${logo ? '' : ' הלוגו לא עלה, צריך לשים אותו ידנית.'}`);
 }
 
 // ── Silent for two days ──────────────────────────────────────────────────────

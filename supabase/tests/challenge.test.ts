@@ -7,6 +7,7 @@ let T: Record<string, any[]> = {};
 let sent: { to: string; text: string }[] = [];
 let greenOk = true, createOk = true, createCalls = 0, seq = 0;
 let model: () => string | Promise<string> = () => 'מעולה';
+let logos: any[] = [];
 let modelInput = '', modelCalls = 0, failures = 0;
 
 const realTimeout = globalThis.setTimeout;
@@ -14,6 +15,7 @@ const realTimeout = globalThis.setTimeout;
 const J = (b: any, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
 globalThis.fetch = (async (i: any, o: any = {}) => {
   const url = String(i?.url ?? i);
+  if (o.body instanceof FormData) o = { ...o };
   const body = typeof o.body === 'string' ? JSON.parse(o.body) : null;
   if (url.includes('api.openai.com')) {
     modelCalls++;
@@ -22,6 +24,7 @@ globalThis.fetch = (async (i: any, o: any = {}) => {
     return J({ status: 'completed', output_text: text, output: [{ type: 'message', content: [{ type: 'output_text', text }] }], usage: { input_tokens: 1, output_tokens: 1 } });
   }
   if (url.includes('green.test')) {
+    if (url.includes('setGroupPicture')) { logos.push([o.body.get('groupId'), o.body.get('file').size]); return J({ setGroupPicture: true }); }
     if (url.includes('createGroup')) { createCalls++; return createOk ? J({ created: true, chatId: 'new@g.us', groupInviteLink: 'l' }) : J({}, 500); }
     if (url.includes('sendMessage')) {
       if (!greenOk) return new Response('expired', { status: 400 });
@@ -89,7 +92,7 @@ function reset(p: any = {}, startOffset = -1) {
     bot_settings: [{ key: 'challenge_alert_phones', value: [LUZON, ZIGGER] }, { key: 'challenge_summary_phone', value: ZIGGER }, { key: 'challenge_model', value: 'gpt-test' }],
     whatsapp_messages: [], challenge_schedule: [],
   };
-  sent = []; greenOk = true; createOk = true; createCalls = 0; modelCalls = 0; failures = 0; model = () => 'מעולה';
+  sent = []; logos = []; greenOk = true; createOk = true; createCalls = 0; modelCalls = 0; failures = 0; model = () => 'מעולה';
 }
 const P = () => T.challenge_participants[0];
 const say = (text: string, from = LUZON, msAgo = 0) => handleChallengeMessage(db, { chatId: CHAT, type: 'incomingMessageReceived', senderPhone: from, senderName: 'x', text, msgType: 'text', mediaUrl: null, waId: `c${++seq}`, at: new Date(Date.now() - msAgo).toISOString() });
@@ -161,7 +164,7 @@ test('a group opened mid-week is not silent yet', async () => { reset({ group_op
 
 const open = () => ({ key: 'challenge_open_request', value: { name: 'בדיקה', phones: [LUZON, ZIGGER], participant: { first_name: 'יאיר', phone: LUZON, start_date: addDays(today, 3), is_test: true } } });
 const req = () => T.bot_settings.find((s) => s.key === 'challenge_open_request').value;
-test('opening a group: once', async () => { reset(); T.challenge_participants = []; T.whatsapp_groups = []; T.bot_settings.push(open()); await challengeTick(db); await challengeTick(db); ok(createCalls === 1 && req().done && T.whatsapp_groups[0].kind === 'challenge' && T.challenge_participants.length === 1, 'opened'); });
+test('opening a group: once', async () => { reset(); T.challenge_participants = []; T.whatsapp_groups = []; T.bot_settings.push(open()); await challengeTick(db); await challengeTick(db); ok(createCalls === 1 && req().done && T.whatsapp_groups[0].kind === 'challenge' && T.challenge_participants.length === 1 && logos.length === 1 && logos[0][0] === 'new@g.us' && logos[0][1] > 5000, 'opened'); });
 test('opening failed: never again by itself, and we are told', async () => { reset(); T.challenge_participants = []; T.bot_settings.push(open()); createOk = false; for (let i = 0; i < 4; i++) await challengeTick(db); ok(createCalls === 1 && req().state === 'failed' && alerts().length === 2, 'failed'); });
 
 const due = (kind: string, day = 0, minAgo = 1, more: any = {}) => T.challenge_schedule.push({ id: `s${++seq}`, participant_id: 'p', kind, day, due_at: new Date(Date.now() - minAgo * 60_000).toISOString(), status: 'pending', ...more });

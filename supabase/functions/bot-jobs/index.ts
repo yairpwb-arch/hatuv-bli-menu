@@ -20,7 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { claudeUsage, embed, logUsage, vectorLiteral } from '../_shared/botkit.ts';
 import { buildPrompt, runModel } from '../whatsapp-webhook/brain.ts';
 import { proactive, replies } from './talk.ts';
-import { challengeTick } from './challenge.ts';
+import { challengeLogo, challengeTick } from './challenge.ts';
 import { challengeEval } from './challengeEval.ts';
 import { approveDraft, jobPlans, startBuild } from '../whatsapp-webhook/planBuilder.ts';
 
@@ -351,6 +351,7 @@ Deno.serve(async (req) => {
     if (job === 'proactive') return json(await proactive(db));
     if (job === 'plans') return json(await jobPlans(db));
     if (job === 'challenge') return json(await challengeTick(db));
+    if (job === 'challenge_logo') return json(await challengeLogo(db));
     if (job === 'challenge_eval') return json(await challengeEval(db));
     if (job === 'build_plan' && body.user_id) {
       // The first plan if there are no workout days yet, else a request (add / replace days).
