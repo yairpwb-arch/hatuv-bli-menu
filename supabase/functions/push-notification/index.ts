@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { failureMessage } from '../_shared/sendFailures.ts';
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -564,6 +565,58 @@ async function handleTick() {
   return 'ok';
 }
 
+// ── WhatsApp messages that didn't go out ─────────────────────────────────────
+
+/** At most one alert an hour: a WhatsApp outage fails many messages at once. */
+const FAILURE_ALERT_GAP_MS = 60 * 60_000;
+
+/**
+ * Tells us (not the trainees) in the app about WhatsApp messages that failed: bot_send_failures rows
+ * nobody was told about yet. Who gets it: bot_settings.failure_alert_users (user ids). At any hour.
+ */
+async function handleSendFailures() {
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+  const { data: rows, error } = await supabase.from('bot_send_failures').select('id, chat_id, status, error')
+    .is('alerted_at', null).gte('created_at', dayAgo).order('created_at').limit(200);
+  if (error) throw new Error(error.message);
+  if (!rows?.length) return { waiting: 0 };
+
+  const { data: last } = await supabase.from('bot_send_failures').select('alerted_at').not('alerted_at', 'is', null)
+    .order('alerted_at', { ascending: false }).limit(1).maybeSingle();
+  if (last?.alerted_at && Date.now() - new Date(last.alerted_at).getTime() < FAILURE_ALERT_GAP_MS) return { waiting: rows.length };
+
+  const [{ data: groups }, { data: community }, { data: setting }] = await Promise.all([
+    supabase.from('whatsapp_groups').select('chat_id, name'),
+    supabase.from('community_groups').select('chat_id, name'),
+    supabase.from('bot_settings').select('value').eq('key', 'failure_alert_users').maybeSingle(),
+  ]);
+  const nameOf = new Map([...(groups ?? []), ...(community ?? [])].map((g: any) => [g.chat_id as string, g.name as string | null]));
+  const users = (Array.isArray(setting?.value) ? setting.value : []) as string[];
+  const { data: devices } = await supabase.from('notification_settings').select('player_id, device_platform')
+    .in('user_id', users).eq('notifications_enabled', true).not('player_id', 'is', null);
+  // One phone can be signed in to two accounts: one push per phone.
+  const tokens = [...new Map((devices ?? []).map((d: any) => [d.player_id as string, { token: d.player_id as string, platform: d.device_platform as string | null }])).values()];
+
+  const { title, body } = failureMessage(rows.map((r: any) => ({
+    name: nameOf.get(r.chat_id) || (String(r.chat_id).endsWith('@c.us') ? 'הודעה פרטית אליכם' : 'קבוצה'),
+    status: r.status, error: r.error,
+  })));
+  // One at a time: a phone that's gone doesn't stop the others.
+  let sent = 0;
+  for (const t of tokens) {
+    const out = (await sendPush([t], title, body, { type: 'send_failures' }).catch((e) => (console.error('[push] send_failures', e), []))) as any[];
+    if (out.some((r) => (r?.recipients ?? r?.sent ?? 0) > 0)) sent++;
+  }
+  // Nobody got it: tried again in 5 minutes.
+  if (!sent) {
+    console.error(`[push] send_failures: ${rows.length} failed messages, no phone to tell (${tokens.length} registered)`);
+    return { waiting: rows.length, sent };
+  }
+  const { error: mark } = await supabase.from('bot_send_failures').update({ alerted_at: new Date().toISOString() }).in('id', rows.map((r: any) => r.id));
+  if (mark) console.error('[push] send_failures mark failed', mark.message);
+  return { alerted: rows.length, sent };
+}
+
 // ── Server ────────────────────────────────────────────────────────────────────
 
 serve(async (req) => {
@@ -590,6 +643,7 @@ serve(async (req) => {
     let result: unknown;
     switch (type) {
       case 'tick': result = await handleTick(); break;
+      case 'send_failures': result = await handleSendFailures(); break;
       // The old cron jobs, until they're unscheduled (run_push_tick.sql).
       case 'daily_quote':
       case 'phase_check':

@@ -32,6 +32,8 @@ function handleNotificationTap(type: string) {
     referral: '/app/referral',
     days_missing: '/app/workouts',
     workout_tomorrow: '/app/workouts',
+    // To us, not to trainees: a WhatsApp message that didn't go out.
+    send_failures: '/admin/bot',
   };
   requestNavigate(routes[type] ?? '/app');
 }

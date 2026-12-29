@@ -6,6 +6,7 @@ import { Users, BookOpen, ArrowRight, LayoutDashboard, LogOut, Repeat2, Clipboar
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { FullScreenLoader } from '@/components/BrandedLoader';
+import { AdminAlerts } from '@/components/admin/AdminAlerts';
 
 const adminNavItems = [
   { to: '/admin', icon: LayoutDashboard, label: 'סקירה', end: true },
@@ -114,6 +115,7 @@ export default function AdminLayout() {
 
       {/* Content */}
       <main className="p-4">
+        <AdminAlerts userId={user.id} />
         <Outlet />
       </main>
     </div>
