@@ -215,7 +215,7 @@ async function alertIfSilent(db: SupabaseClient, p: Row) {
   const now = Date.now();
   // From the first morning, or from when the group opened (a test group can open mid-week).
   const from = Math.max(atIsrael(p.start_date, '06:00').getTime(), new Date(p.group_opened_at).getTime());
-  if (p.paused_at || now < from + 48 * 60 * MIN || now > atIsrael(addDays(p.start_date, 5), '15:00').getTime()) return;
+  if (p.paused_at || p.end_weight != null || now < from + 48 * 60 * MIN || now > atIsrael(addDays(p.start_date, 5), '15:00').getTime()) return;
   const { data: last } = await db.from('whatsapp_messages').select('created_at').eq('chat_id', p.chat_id).eq('sender', 'client').order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (now - Math.max(from, last ? new Date(last.created_at).getTime() : 0) < 48 * 60 * MIN) return;
   // The unique key: only one alert for each participant.
