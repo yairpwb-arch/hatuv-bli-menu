@@ -4,8 +4,8 @@
  *  - every week: today's weight, and a 1–10 for each habit they have that week;
  *  - every second week from the week their workouts started: how each workout
  *    went, progress in reps / weights, what to improve, anything else.
- *    Workouts open from the start → weeks 2, 4, 6…; workouts that opened with
- *    the weeks 5–6 video → weeks 6, 8, 10…
+ *    See workoutsStartWeek: started in week 1 → weeks 2, 4, 6…; with the
+ *    weeks 5–6 video → weeks 6, 8, 10…
  *
  * Saved in weekly_checkin.answers as a list of { key, question, answer } in the
  * order asked, so the admin screen (and later the coaching bot) read it as is.
@@ -23,6 +23,29 @@ export function hasWorkoutQuestions(currentWeek: number, workoutsFromWeek: numbe
 
 /** Program week of a program day (day 1–7 = week 1). */
 export const weekOfDay = (day: number) => Math.max(1, Math.ceil(day / 7));
+
+/**
+ * The program week the trainee's workouts started, whichever came first; null = not yet, nothing to ask.
+ *  - they already trained when they joined (onboarding "trains" = yes) and a workout is open from the start → week 1;
+ *  - their first finished workout;
+ *  - they watched the video that opens the workouts (weeks 5–6).
+ * An open workout alone isn't a start: someone who "never" trained isn't asked how it went.
+ */
+export function workoutsStartWeek(p: {
+  startDate: string | null | undefined;
+  trains: string | null | undefined;
+  openFromStart: boolean;
+  firstWorkoutAt: string | null | undefined;
+  videoWatchedAt: string | null | undefined;
+}): number | null {
+  if (p.trains === 'yes' && p.openFromStart) return 1;
+  if (!p.startDate) return null;
+  const start = new Date(p.startDate).getTime();
+  const weeks = [p.firstWorkoutAt, p.videoWatchedAt]
+    .filter((at): at is string => !!at)
+    .map((at) => weekOfDay(Math.floor((new Date(at).getTime() - start) / 86_400_000) + 1));
+  return weeks.length ? Math.min(...weeks) : null;
+}
 
 export const T = {
   weight: 'מה המשקל שלך מהיום?',

@@ -19,7 +19,7 @@ import { type TextRow, customAnswerText, customAnswered, customOptions, textsFor
 import { selectionHaptic, successHaptic } from '@/lib/native';
 import {
   HABIT_SCALE, IMPROVE, PROGRESS_AMOUNT, SurveyItem, T, WORKOUT_FEEL, YES_NO,
-  hasWorkoutQuestions, labelOf, say, weekOfDay,
+  hasWorkoutQuestions, labelOf, say, workoutsStartWeek,
 } from '@/lib/weeklySurvey';
 
 // weekly_checkin, program_content.unlocks and the plan tables aren't all in the generated types yet.
@@ -139,14 +139,16 @@ export default function WeeklySurveyModal({ open, onClose, currentWeek }: Props)
     (async () => {
       setIsLoading(true);
       setAttempted(false);
-      const [existing, lastWeight, unlockRow, exRows, lastM] = await Promise.all([
+      const [existing, lastWeight, videoRow, exRows, lastM, firstWorkout, onboarding] = await Promise.all([
         db.from('weekly_checkin').select('id').eq('user_id', user.id).eq('week_number', currentWeek).maybeSingle(),
         db.from('weight_log').select('weight').eq('user_id', user.id).order('recorded_at', { ascending: false }).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-        db.from('program_content').select('unlock_day').eq('unlocks', 'workout_1').is('archived_at', null).maybeSingle(),
+        db.from('content_progress').select('completed_at, program_content!inner(unlocks)').eq('user_id', user.id).eq('program_content.unlocks', 'workout_1').order('completed_at').limit(1).maybeSingle(),
         planDays.length
           ? db.from('workout_plan_exercises').select('plan_day_id, sort_order, exercises(name)').in('plan_day_id', planDays.map((d) => d.id)).order('sort_order')
           : Promise.resolve({ data: [] }),
         db.from('body_measurements').select('measured_at, arm_cm, chest_cm, waist_cm, belly_cm').eq('user_id', user.id).order('measured_at', { ascending: false }).limit(1).maybeSingle(),
+        db.from('workout_session_logs').select('completed_at').eq('user_id', user.id).not('completed_at', 'is', null).order('completed_at').limit(1).maybeSingle(),
+        db.from('onboarding_responses').select('answers').eq('user_id', user.id).maybeSingle(),
       ]);
       if (gone) return;
       setDoneAlready(!!existing.data);
@@ -154,9 +156,13 @@ export default function WeeklySurveyModal({ open, onClose, currentWeek }: Props)
       setMeasureDue(isMeasureDue(lm?.measured_at));
       setLastMeasure(lm ? { at: lm.measured_at, values: { arm: lm.arm_cm ?? undefined, chest: lm.chest_cm ?? undefined, waist: lm.waist_cm ?? undefined, belly: lm.belly_cm ?? undefined } } : null);
 
-      // Workouts open from the start → week 1; else the week of the video that opens them (weeks 5–6).
-      const fromStart = planDays.some((d) => !d.unlocks_with);
-      setWorkoutsFromWeek(planDays.length === 0 ? null : fromStart ? 1 : unlockRow.data?.unlock_day ? weekOfDay(unlockRow.data.unlock_day) : null);
+      setWorkoutsFromWeek(workoutsStartWeek({
+        startDate: profile?.start_date,
+        trains: onboarding.data?.answers?.trains,
+        openFromStart: planDays.some((d) => !d.unlocks_with),
+        firstWorkoutAt: firstWorkout.data?.completed_at,
+        videoWatchedAt: videoRow.data?.completed_at,
+      }));
 
       const names: string[] = [];
       for (const r of (exRows.data ?? []) as { exercises: { name: string } | null }[]) {
