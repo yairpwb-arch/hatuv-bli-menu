@@ -198,6 +198,7 @@ export const challengeSystem = () => `${CHALLENGE_PROMPT}\n\n${ADDENDUM}\n\n# ח
 const dayLabel = (startDate: string): string => {
   const d = programDay(startDate);
   if (d < 0) return 'לפני יום ראשון: עוד אין משימות, מתחילים בראשון.';
+  // Only before the first day: from the first day on, the tasks are there.
   if (d <= 4) return `יום ${d + 1} בליווי (${['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי'][d]}).`;
   if (d === 5) return 'שישי: שקילת סיום.';
   return 'הליווי הסתיים.';
