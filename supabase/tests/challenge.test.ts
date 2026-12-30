@@ -189,3 +189,11 @@ test('silent for two days: one alert', async () => {
   reset({}, -4); due('eve', 9, 9999, { status: 'sent' }); await challengeTick(db); await challengeTick(db); ok(alerts().length === 2 && alerts()[0].text.includes('יומיים'), 'once');
   reset({}, -4); due('eve', 9, 9999, { status: 'sent' }); T.whatsapp_messages.push({ chat_id: CHAT, sender: 'client', sender_name: 'reaction', text: '', created_at: new Date(Date.now() - 3600_000).toISOString() }); await challengeTick(db); ok(!alerts().length, 'marked 👍');
 });
+
+test('Shabbat times unknown: quiet from Friday noon to Saturday 21:00', async () => {
+  const { inHolyTime } = await import('../functions/bot-jobs/talk.ts');
+  const none = { candles: [], havdalah: [] }, il = (s: string) => new Date(`${s}+02:00`);
+  for (const [s, quiet] of [['2027-01-01T11:59', false], ['2027-01-01T12:00', true], ['2027-01-02T10:00', true], ['2027-01-02T20:59', true], ['2027-01-02T21:30', false], ['2027-01-03T10:00', false]] as const) ok(inHolyTime(none, il(s + ':00')) === quiet, s);
+  const real = { candles: [il('2027-01-01T16:07:00')], havdalah: [il('2027-01-02T17:27:00')] };
+  for (const [s, quiet] of [['2027-01-01T15:00', false], ['2027-01-01T17:00', true], ['2027-01-02T17:00', true], ['2027-01-02T18:00', false]] as const) ok(inHolyTime(real, il(s + ':00')) === quiet, 'real ' + s);
+});

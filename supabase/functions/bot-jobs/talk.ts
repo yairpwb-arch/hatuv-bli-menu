@@ -54,19 +54,26 @@ async function holyTimes(): Promise<Holy> {
   if (holyCache && Date.now() - holyCache.at < 6 * HOUR) return holyCache.value;
   const day = (off: number) => new Date(Date.now() + off * 86400_000).toISOString().slice(0, 10);
   const url = `https://www.hebcal.com/hebcal?v=1&cfg=json&maj=on&c=on&M=on&geonameid=281184&start=${day(-3)}&end=${day(4)}`;
-  const res = await fetch(url).catch(() => null);
+  // Once more if it didn't answer.
+  let res = await fetch(url).catch(() => null);
+  if (!res?.ok) res = await fetch(url).catch(() => null);
   const items = res?.ok ? (((await res.json()) as { items?: Row[] }).items ?? []) : [];
   const value = {
     candles: items.filter((i) => i.category === 'candles').map((i) => new Date(i.date)).sort((a, b) => +a - +b),
     havdalah: items.filter((i) => i.category === 'havdalah').map((i) => new Date(i.date)).sort((a, b) => +a - +b),
   };
+  // No times isn't "no Shabbat": not kept, so the next run asks again (inHolyTime stays careful meanwhile).
   if (!value.candles.length) console.error('[bot-jobs] no Hebcal times');
-  holyCache = { at: Date.now(), value };
+  else holyCache = { at: Date.now(), value };
   return value;
 }
 
-/** From candle lighting to havdalah. */
-function inHolyTime(h: Holy, now = new Date()) {
+/** From candle lighting to havdalah. Times unknown: Friday noon to Saturday 21:00, to be safe. */
+export function inHolyTime(h: Holy, now = new Date()) {
+  if (!h.candles.length) {
+    const il = israel(now);
+    return (il.weekday === 5 && il.minutes >= 12 * 60) || (il.weekday === 6 && il.minutes < 21 * 60);
+  }
   const lit = [...h.candles].reverse().find((c) => c <= now);
   if (!lit) return false;
   const out = h.havdalah.find((x) => x > lit);
