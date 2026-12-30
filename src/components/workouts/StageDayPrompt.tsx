@@ -36,7 +36,7 @@ export function StageDayPrompt({ pending, onSave }: { pending: PendingDay | null
       onOpenChange={(o) => {
         if (!o && pending) setDismissed((d) => [...d, pending.id]);
       }}
-      title={pending?.kind === 'workout' ? `האימון שלך מוכן: ${pending.name}` : `נפתחה לך ${pending?.name ?? 'הליכה'}`}
+      title={pending?.kind === 'workout' ? `האימון שלכם מוכן: ${pending.name}` : `נפתחה לכם ${pending?.name ?? 'הליכה'}`}
       description={
         many
           ? `את האימון הזה עושים ${pending!.progress!.total} פעמים בשבוע. בחרו יום ${pending!.progress!.have + 1} מתוך ${pending!.progress!.total}.`

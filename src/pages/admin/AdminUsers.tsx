@@ -30,6 +30,7 @@ import {
 import { supabase } from '@/integrations/supabase/client';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
+import { toast as sonner } from 'sonner';
 import { Plus, Loader2, RefreshCw, Trash2, ChevronDown, ChevronUp, Dumbbell, User as UserIcon, Scale, Repeat2, ClipboardList, Sparkles, Footprints, History, Clock, Check } from 'lucide-react';
 import {
   DndContext, closestCenter, MouseSensor, TouchSensor, useSensor, useSensors,
@@ -175,6 +176,7 @@ interface PlanExercise {
   rest_seconds: number;
   sort_order: number;
   is_duration: boolean;
+  notes?: string | null;
   exercises: Exercise;
 }
 
@@ -721,32 +723,43 @@ export default function AdminUsers() {
     setPlanExercisesMap(prev => { const next = { ...prev }; delete next[dayId]; return next; });
   };
 
+  /** A copy with everything the workout has: when it opens, on or off, times a week, and its exercises with their notes. */
   const handleCloneDay = async (dayId: string) => {
     const sourceDay = planDays.find(d => d.id === dayId);
     if (!sourceDay || !currentPlanId) return;
     const nextNumber = planDays.length > 0 ? Math.max(...planDays.map(d => d.day_number)) + 1 : 1;
     const { data: newDay, error: dayError } = await (supabase as any)
       .from('workout_plan_days')
-      .insert({ plan_id: currentPlanId, day_number: nextNumber, name: `${sourceDay.name} (עותק)`, notes: sourceDay.notes })
+      .insert({ plan_id: currentPlanId, day_number: nextNumber, name: `${sourceDay.name} (עותק)`, notes: sourceDay.notes, unlocks_with: sourceDay.unlocks_with ?? null, is_active: sourceDay.is_active !== false })
       .select().single();
     if (dayError) { toast({ title: 'שגיאה', description: dayError.message, variant: 'destructive' }); return; }
+    // Times a week by an update: that's what makes the database set every day for 7.
+    const times = sourceDay.times_per_week ?? 1;
+    let failed = false;
+    if (times !== 1) {
+      const { error } = await (supabase as any).from('workout_plan_days').update({ times_per_week: times }).eq('id', newDay.id);
+      if (error) failed = true;
+      else newDay.times_per_week = times;
+    }
     const sourceExercises = planExercisesMap[dayId] || [];
     let clonedExercises: PlanExercise[] = [];
     if (sourceExercises.length > 0) {
-      const { data: newExs } = await (supabase as any)
+      const { data: newExs, error: exError } = await (supabase as any)
         .from('workout_plan_exercises')
         .insert(sourceExercises.map((pe, idx) => ({
           plan_day_id: newDay.id,
           exercise_id: pe.exercise_id,
           sets: pe.sets, reps_min: pe.reps_min, reps_max: pe.reps_max,
-          rest_seconds: pe.rest_seconds, is_duration: pe.is_duration, sort_order: idx,
+          rest_seconds: pe.rest_seconds, is_duration: pe.is_duration, notes: pe.notes ?? null, sort_order: idx,
         })))
         .select('*, exercises(id, name, muscle_groups)');
+      if (exError) failed = true;
       clonedExercises = (newExs || []) as PlanExercise[];
     }
     setPlanDays(prev => [...prev, newDay as WorkoutPlanDay]);
     setPlanExercisesMap(prev => ({ ...prev, [newDay.id]: clonedExercises }));
-    toast({ title: 'יום אימון שוכפל' });
+    if (failed) sonner.error('האימון שוכפל, אבל לא הכול הועתק. בדקו את העותק');
+    else toast({ title: 'יום אימון שוכפל' });
   };
 
   const handleAddExercise = async (dayId: string) => {

@@ -147,12 +147,12 @@ export function useWeekPlan(userId: string | undefined, currentWeek: number, pla
     return !error;
   };
 
-  /** Saves the days of every workout (all of them; none = no days) and walk (null = no day) at once. */
-  const saveDays = async (workoutDays: Map<string, number[]>, walkDays: Map<string, number | null>) => {
-    if (!userId) return;
-    await Promise.all([
+  /** Saves the days of every workout (all of them; none = no days) and walk (null = no day) at once. False: some of them weren't saved. */
+  const saveDays = async (workoutDays: Map<string, number[]>, walkDays: Map<string, number | null>): Promise<boolean> => {
+    if (!userId) return false;
+    const saved = await Promise.all([
       ...Array.from(workoutDays.entries()).map(([planDayId, days]) => saveWorkoutDays(db, userId, planDayId, days)),
-      ...Array.from(walkDays.entries()).map(([id, day]) => db.from('user_walking_schedule').update({ day_of_week: day }).eq('id', id)),
+      ...Array.from(walkDays.entries()).map(([id, day]) => db.from('user_walking_schedule').update({ day_of_week: day }).eq('id', id).then(({ error }: { error: unknown }) => !error)),
     ]);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['workout-day-schedule', userId] }),
@@ -162,6 +162,7 @@ export function useWeekPlan(userId: string | undefined, currentWeek: number, pla
       queryClient.invalidateQueries({ queryKey: ['walk-days', userId] }),
     ]);
     window.dispatchEvent(new Event(CALENDAR_CHANGED));
+    return saved.every(Boolean);
   };
 
   return {

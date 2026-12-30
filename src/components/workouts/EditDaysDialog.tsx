@@ -7,7 +7,7 @@ import type { WorkoutPlanDay } from '@/hooks/useWorkoutPlan';
 import type { WalkEntry } from '@/hooks/useWeekPlan';
 import { useAuth } from '@/hooks/useAuth';
 import { fetchPlacements, placementFor, savePlacements, type Placement } from '@/hooks/usePlacements';
-import { toast } from '@/hooks/use-toast';
+import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { WEEKDAY_SHORT } from './WeekCards';
 import { daysByWorkout, timesLabel, timesPerWeek } from '@/lib/workoutSchedule';
@@ -177,7 +177,7 @@ export function EditDaysDialog({
   planDays: WorkoutPlanDay[];
   schedule: { plan_day_id: string; weekday: number }[];
   walks: WalkEntry[];
-  onSave: (workoutDays: Map<string, number[]>, walkDays: Map<string, number | null>) => Promise<void>;
+  onSave: (workoutDays: Map<string, number[]>, walkDays: Map<string, number | null>) => Promise<boolean>;
 }) {
   const { user } = useAuth();
   const [workoutDraft, setWorkoutDraft] = useState(new Map<string, number[]>());
@@ -243,7 +243,10 @@ export function EditDaysDialog({
 
   const save = async () => {
     setSaving(true);
-    await onSave(workoutDraft, walkDraft);
+    if (!(await onSave(workoutDraft, walkDraft))) {
+      setSaving(false);
+      return toast.error('הימים לא נשמרו, נסו שוב');
+    }
     // The times set here, for each item on its chosen day.
     const items: Placement[] = [];
     const add = (key: string, wd: number | null, minutes: number) => {
@@ -256,9 +259,9 @@ export function EditDaysDialog({
     walkDraft.forEach((wd) => add(WALK_KEY, wd, 30));
     const ok = !user || !items.length || (await savePlacements(user.id, items));
     setSaving(false);
-    if (!ok) return toast({ title: 'הימים נשמרו, אבל השעות לא. נסו שוב', variant: 'destructive' });
+    if (!ok) return toast.error('הימים נשמרו, אבל השעות לא. נסו שוב');
     onOpenChange(false);
-    toast({ title: items.length ? 'הימים והשעות עודכנו' : 'הימים עודכנו' });
+    toast.success(items.length ? 'הימים והשעות עודכנו' : 'הימים עודכנו');
   };
 
   return (

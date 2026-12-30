@@ -805,11 +805,12 @@ export function WeekView({
       <StageDayPrompt
         pending={pendingDay}
         onSave={async (p, weekday) => {
-          await plan.saveDays(
+          const ok = await plan.saveDays(
             // A workout's day is added to the ones it already has.
             new Map(p.kind === 'workout' ? [[p.id, [...(daysOf.get(p.id) ?? []), weekday]]] : []),
             new Map(p.kind === 'walk' ? [[p.id, weekday]] : []),
           );
+          if (!ok) return void toast.error('היום לא נשמר, נסו שוב');
           // Its first day gets the base time, unless that day already has a fixed one.
           if (weekday !== null) {
             const key = p.kind === 'walk' ? 'walk' : `workout:${p.id}`;
@@ -832,8 +833,9 @@ export function WeekView({
         schedule={plan.schedule}
         walks={plan.walks}
         onSave={async (workouts, walks) => {
-          await plan.saveDays(workouts, walks);
+          const ok = await plan.saveDays(workouts, walks);
           await cal.reload();
+          return ok;
         }}
       />
       <SessionSummaryDialog sessionId={summaryId} onClose={() => setSummaryId(null)} />

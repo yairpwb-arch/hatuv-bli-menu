@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { FullScreenLoader } from '@/components/BrandedLoader';
 import { AdminAlerts } from '@/components/admin/AdminAlerts';
+import { UndoToaster } from '@/components/UndoToaster';
 
 const adminNavItems = [
   { to: '/admin', icon: LayoutDashboard, label: 'סקירה', end: true },
@@ -118,6 +119,7 @@ export default function AdminLayout() {
         <AdminAlerts userId={user.id} />
         <Outlet />
       </main>
+      <UndoToaster />
     </div>
   );
 }

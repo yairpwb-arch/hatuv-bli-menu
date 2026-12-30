@@ -56,7 +56,7 @@ export const T = {
   // {name} = the workout day's name.
   workoutFeel: 'איך היה האימון בכלליות ({name})?',
   progressed: '{האם הצלחת|האם הצלחת} להעלות בחזרות או במשקלים מאימון קודם בתרגילים מסוימים?',
-  progressedWhich: 'באיזה תרגילים ובכמה {עלית|עלית}?',
+  progressedWhich: 'באילו תרגילים ובכמה {עלית|עלית}?',
   improve: 'דברים {שאתה חושב שאתה צריך|שאת חושבת שאת צריכה} לשפר באימונים?',
   improveHint: 'אפשר לבחור כמה',
   improveOther: 'מה עוד?',
