@@ -68,8 +68,7 @@ ${HABITS.late}`;
 /** 3. First weighing, right after message 2. */
 export const weighFirstEve = (gender: Gender) =>
   `מחר בבוקר זה היום הראשון שלך, אז לצלם תמונה של המשקל שיהיה אפשר לעקוב אחרי הירידה!
-
-צירפנו לך מדריך קצר איך להישקל נכון
+אני מצרף לך גם מדריך לאיך להישקל כמו שצריך -
 ${WEIGH_GUIDE}
 
 ${g(gender, 'תסמן', 'תסמני')} לנו 👍 שקיבלת והכל ברור!
