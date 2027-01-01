@@ -7,7 +7,7 @@ let T: Record<string, any[]> = {};
 let sent: { to: string; text: string }[] = [];
 let greenOk = true, createOk = true, createCalls = 0, seq = 0;
 let model: () => string | Promise<string> = () => 'מעולה';
-let logos: any[] = [], inGroup = 4;
+let logos: any[] = [], members: string[] | null = null, groupDown = false, addWorks = false, onWhatsApp = true, calls: string[] = [], lastGroup: string[] = [];
 let modelInput = '', modelCalls = 0, failures = 0;
 
 const realTimeout = globalThis.setTimeout;
@@ -25,7 +25,11 @@ globalThis.fetch = (async (i: any, o: any = {}) => {
   }
   if (url.includes('green.test')) {
     if (url.includes('setGroupPicture')) { logos.push([o.body.get('groupId'), o.body.get('file').size]); return J({ setGroupPicture: true }); }
-    if (url.includes('getGroupData')) return J({ participants: Array(inGroup).fill({}) });
+    calls.push(url.split('/')[4]);
+    if (url.includes('addContact')) return onWhatsApp ? J({ addContact: true }) : J({ message: 'not on WhatsApp' }, 404);
+    if (url.includes('addGroupParticipant')) { if (addWorks) members = [...(members ?? []), body.participantChatId]; return J({ addParticipant: addWorks }); }
+    if (url.includes('getGroupData')) return groupDown ? J({}, 500) : J({ participants: ['bot@c.us', ...(members ?? lastGroup)].map((id) => id.endsWith('@lid') ? { id, phoneNumber: '' } : { id, phoneNumber: id === 'bot@c.us' ? '972599999999@c.us' : id }) });
+    if (url.includes('createGroup')) lastGroup = body.chatIds;
     if (url.includes('createGroup')) { createCalls++; return createOk ? J({ created: true, chatId: createCalls === 1 ? 'new@g.us' : `new${createCalls}@g.us`, groupInviteLink: 'l' }) : J({}, 500); }
     if (url.includes('sendMessage')) {
       if (!greenOk) return new Response('expired', { status: 400 });
@@ -204,7 +208,7 @@ const DANA = { name: 'דנה', phone: '0547633580', status: 'שילם', health: 
 const DAVID = { ...DANA, name: 'דוד מימון', phone: '546819005' };
 const scan = (...rows: any[]) => challengeSignups(db, { rows, scan: true });
 const S = () => T.challenge_signups ?? [];
-const fresh = () => { reset(); inGroup = 4; T.challenge_signups = []; T.challenge_participants = []; T.whatsapp_groups = []; model = () => 'female'; };
+const fresh = () => { reset(); members = null; groupDown = false; addWorks = false; onWhatsApp = true; calls = []; lastGroup = []; T.challenge_signups = []; T.challenge_participants = []; T.whatsapp_groups = []; model = () => 'female'; };
 test('signups: everyone who paid gets one group, one per tick, however many times we check', async () => {
   fresh();
   for (let i = 0; i < 3; i++) await scan(DANA, DAVID, { ...DANA, name: 'לא שילם', phone: '0521111111', paid: false });
@@ -228,7 +232,27 @@ test('signups: a doctor, no health answers, unclear name, our number: we are tol
 test('signups: once it is cleared in the sheet, the group opens', async () => { fresh(); model = () => 'unsure'; await scan({ ...DANA, name: 'טל' }); await scan({ ...DANA, name: 'טל', gender: 'גבר' }); await challengeTick(db); ok(createCalls === 1 && T.challenge_participants[0].gender === 'm', 'cleared'); });
 test('signups: a failure is not tried again', async () => { fresh(); createOk = false; await scan(DANA); for (let i = 0; i < 3; i++) { await challengeTick(db); await scan(DANA); } ok(createCalls === 1 && S()[0].state === 'failed' && alerts().length === 2, 'failed'); });
 test('signups: paid again on a later day: no second group, one alert', async () => { fresh(); await scan(DANA); await challengeTick(db); sent = []; for (let i = 0; i < 3; i++) await scan(DANA, { ...DANA, paid_on: '2027-01-20' }); await challengeTick(db); ok(createCalls === 1 && alerts().filter((a) => a.text.includes('שילם שוב')).length === 2, 'again'); });
-test('signups: someone who could not be added: we get the link', async () => { fresh(); inGroup = 3; await scan(DANA); await challengeTick(db); ok(alerts().some((a) => a.text.includes('לא כולם צורפו')), 'link'); });
+const OURS = [`${LUZON}@c.us`, `${ZIGGER}@c.us`], DC = '972547633580@c.us';
+const waiting = () => T.bot_settings.find((s) => s.key === 'challenge_not_joined')?.value ?? {};
+const opening = () => sent.filter((s) => s.to === 'new@g.us' && s.text.includes('ליווי 5 ימים שלנו'));
+const open1 = async () => { await scan(DANA); await challengeTick(db); };
+const openingDue = () => { T.challenge_schedule.find((s) => s.kind === 'opening').due_at = new Date(Date.now() - 60_000).toISOString(); };
+test('joining: saved as a contact before the group is created; in the group = no alert', async () => { fresh(); await open1(); ok(calls.indexOf('addContact') < calls.indexOf('createGroup') && !calls.includes('addGroupParticipant') && !Object.keys(waiting()).length && !alerts().some((a) => a.text.includes('⚠️')), 'in'); await challengeTick(db); openingDue(); await challengeTick(db); ok(opening().length === 1, 'opening'); });
+test('joining: left out, added on the second try', async () => { fresh(); members = [...OURS]; addWorks = true; await open1(); ok(calls.includes('addGroupParticipant') && !Object.keys(waiting()).length, 'second try'); });
+test('joining: left out: the link to us, nothing is sent until he is in, then the opening at once', async () => {
+  fresh(); members = [...OURS]; await open1(); ok(waiting()['new@g.us'] && alerts().some((a) => a.text.includes('לא בקבוצה') && a.text.includes(': l')), 'told');
+  for (let i = 0; i < 3; i++) await challengeTick(db);
+  ok(!opening().length && !sent.some((s) => s.to === DC) && calls.filter((x) => x === 'addGroupParticipant').length === 1, 'quiet');
+  members = [...OURS, DC]; await challengeTick(db); await challengeTick(db);
+  ok(opening().length === 1 && !Object.keys(waiting()).length && T.challenge_schedule.filter((s) => s.status === 'pending').length === 15, 'joined');
+});
+test('joining: the link goes to him in private only with an approved wording', async () => { fresh(); members = [...OURS]; T.bot_settings.push({ key: 'challenge_invite_text', value: { f: 'היי {name} {link}' } }); await open1(); await challengeTick(db); ok(sent.filter((s) => s.to === DC).length === 1 && sent.find((s) => s.to === DC)!.text === 'היי דנה l', 'link'); });
+test('joining: a hidden number counts as him', async () => { fresh(); members = [...OURS, '123@lid']; await open1(); ok(!Object.keys(waiting()).length, 'lid'); });
+test('joining: Green API does not say: we wait, and go on when it does', async () => { fresh(); groupDown = true; await open1(); await challengeTick(db); ok(waiting()['new@g.us'] && !opening().length, 'unknown'); groupDown = false; await challengeTick(db); ok(opening().length === 1, 'known'); });
+test('joining: an older group he is not in: the opening waits for him too', async () => { fresh(); await open1(); await challengeTick(db); members = [...OURS]; openingDue(); await challengeTick(db); ok(!opening().length && waiting()['new@g.us'], 'waits'); members = [...OURS, DC]; await challengeTick(db); ok(opening().length === 1, 'sent'); });
+test('joining: reminded once after 6 hours', async () => { fresh(); members = [...OURS]; await open1(); waiting()['new@g.us'].since = new Date(Date.now() - 7 * 3600_000).toISOString(); sent = []; for (let i = 0; i < 3; i++) await challengeTick(db); ok(alerts().length === 2, 'once'); });
+test('joining: after the start date has passed, from the next Sunday', async () => { fresh(); members = [...OURS]; await open1(); T.challenge_participants[0].start_date = addDays(startDateFor(), -7); members = [...OURS, DC]; await challengeTick(db); ok(T.challenge_participants[0].start_date === startDateFor() && opening().length === 1, 'moved'); });
+test('joining: no WhatsApp on this number: no group', async () => { fresh(); onWhatsApp = false; await open1(); ok(createCalls === 0 && alerts()[0].text.includes('אין וואטסאפ'), 'none'); });
 test('signups: a status-only call never opens', async () => { fresh(); await challengeSignups(db, { rows: [DANA] }); await challengeTick(db); ok(!S().length && createCalls === 0, 'status'); });
 test('signups: the start date and the phone', () => {
   for (const [at, d] of [['2027-01-01T11:00', '2027-01-03'], ['2027-01-02T20:10', '2027-01-03'], ['2027-01-02T22:05', '2027-01-10'], ['2027-01-03T08:00', '2027-01-10'], ['2027-01-07T22:00', '2027-01-10']]) ok(startDateFor(new Date(`${at}:00+02:00`)) === d, at);

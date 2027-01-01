@@ -6,7 +6,7 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { setting } from '../_shared/botkit.ts';
 import { LOGO_JPG } from '../_shared/challengeLogo.ts';
-import { digits } from '../_shared/wa.ts';
+import { digits, sleep } from '../_shared/wa.ts';
 import {
   addDays, alertPartners, atIsrael, greenUrl, israelNow, sendAndKeep, sendChallengeText,
 } from '../_shared/challenge.ts';
@@ -15,7 +15,7 @@ import {
   noonReminder, opening, weighFinalMorning, weighFirstEve, weighFirstMorning,
 } from '../_shared/challengeMessages.ts';
 import type { Gender } from '../_shared/challengeMessages.ts';
-import { openNextSignup } from './challengeSignups.ts';
+import { openNextSignup, startDateFor } from './challengeSignups.ts';
 
 type Row = Record<string, any>;
 const MIN = 60_000;
@@ -28,8 +28,13 @@ const STALE_MS = 90 * MIN;
 async function ensureSchedule(db: SupabaseClient, p: Row) {
   const { count } = await db.from('challenge_schedule').select('id', { count: 'exact', head: true }).eq('participant_id', p.id);
   if ((count ?? 0) > 0) return;
+  const { error } = await db.from('challenge_schedule').upsert(scheduleRows(p, new Date(new Date(p.group_opened_at).getTime() + 60 * MIN)), { onConflict: 'participant_id,kind,day', ignoreDuplicates: true });
+  if (error) console.error('[challenge] schedule failed', error.message);
+}
+
+/** Every message of the 5 days and its time; the opening message goes out at openAt. */
+function scheduleRows(p: Row, openAt: Date) {
   const S: string = p.start_date; // the first Sunday
-  const openAt = new Date(new Date(p.group_opened_at).getTime() + 60 * MIN);
   const row = (kind: string, day: number, due: Date) => ({ participant_id: p.id, kind, day, due_at: due.toISOString() });
   const rows = [
     row('opening', 0, openAt),
@@ -43,8 +48,7 @@ async function ensureSchedule(db: SupabaseClient, p: Row) {
   }
   const fri = addDays(S, 5);
   rows.push(row('weigh_final', 0, atIsrael(fri, '06:00')), row('weigh_chase', 0, atIsrael(fri, '12:00')), row('finish_check', 0, atIsrael(fri, '15:00')));
-  const { error } = await db.from('challenge_schedule').upsert(rows, { onConflict: 'participant_id,kind,day', ignoreDuplicates: true });
-  if (error) console.error('[challenge] schedule failed', error.message);
+  return rows;
 }
 
 async function sentId(db: SupabaseClient, participantId: string, kind: string, day: number): Promise<string | null> {
@@ -156,6 +160,106 @@ export async function challengeLogo(db: SupabaseClient) {
   return result;
 }
 
+// ── Is the client really in the group? ───────────────────────────────────────
+// WhatsApp leaves out, without any error, whoever lets only his contacts add him to groups. Until he is
+// in, nothing is sent to the group (who joins later doesn't see what was written before). Who we wait
+// for is kept in bot_settings.challenge_not_joined: { [chat_id]: Waiting }.
+
+const WAITING_KEY = 'challenge_not_joined';
+interface Waiting { invite: string; since: string; tried?: boolean; reminded?: boolean }
+const waitingList = async (db: SupabaseClient) => (await setting<Record<string, Waiting>>(db, WAITING_KEY)) ?? {};
+async function setWaiting(db: SupabaseClient, chatId: string, w: Waiting | null) {
+  const all = { ...(await waitingList(db)) };
+  if (w) all[chatId] = w; else delete all[chatId];
+  await db.from('bot_settings').upsert({ key: WAITING_KEY, value: all }, { onConflict: 'key' });
+}
+
+const green = (method: string, body: Row) => fetch(greenUrl(method), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  .then(async (x) => ({ ok: x.ok, status: x.status, body: (await x.json().catch(() => ({}))) as Row })).catch(() => ({ ok: false, status: 0, body: {} as Row }));
+
+/** true / false; null = Green API didn't say. */
+async function isInGroup(db: SupabaseClient, chatId: string, phone: string): Promise<boolean | null> {
+  const { ok, status, body } = await green('getGroupData', { groupId: chatId });
+  if (!ok || !Array.isArray(body.participants)) {
+    console.error('[challenge] group data', chatId, status);
+    return null;
+  }
+  const people = (body.participants as Row[]).map((x) => digits(x.phoneNumber) || (String(x.id ?? '').endsWith('@c.us') ? digits(x.id) : ''));
+  if (people.includes(digits(phone))) return true;
+  // Someone whose number is hidden from us, and isn't one of us: it's him.
+  const ours = ((await setting<string[]>(db, 'challenge_alert_phones')) ?? []).map(digits);
+  const hidden = people.filter((x) => !x).length - ours.filter((x) => !people.includes(x)).length;
+  return hidden > 0 && people.length > ours.length + 1;
+}
+
+/** Keeps his number as a contact. False = this number isn't on WhatsApp. */
+async function saveContact(phone: string, first: string, full: string | null): Promise<boolean> {
+  const last = (full ?? '').split(' ').slice(1).join(' ');
+  const { status } = await green('addContact', { chatId: `${digits(phone)}@c.us`, firstName: first, ...(last ? { lastName: last } : {}), saveInAddressbook: true });
+  return status !== 404;
+}
+
+/** Adds him once more, now that he is a contact. */
+async function addAgain(chatId: string, p: Row) {
+  await saveContact(p.phone, p.first_name, p.full_name);
+  const { body } = await green('addGroupParticipant', { groupId: chatId, participantChatId: `${digits(p.phone)}@c.us` });
+  console.log(`[challenge] add again ${chatId}: ${body.addParticipant === true}`);
+  await sleep(3000);
+}
+
+/**
+ * The link, in private. Only with a wording the partners approved (bot_settings.challenge_invite_text:
+ * { m, f } with {name} and {link}); without it they send it themselves.
+ */
+async function sendInvite(db: SupabaseClient, p: Row, link: string): Promise<boolean> {
+  const text = (await setting<{ m?: string; f?: string }>(db, 'challenge_invite_text'))?.[p.gender === 'f' ? 'f' : 'm'];
+  if (!text || !link) return false;
+  return !!(await sendChallengeText(`${digits(p.phone)}@c.us`, text.replaceAll('{name}', p.first_name).replaceAll('{link}', link)));
+}
+
+/** Not in the group: one more try, then the link; and we wait. Returns a line for us, or '' if he is in. */
+async function waitForHim(db: SupabaseClient, p: Row, link: string): Promise<string> {
+  const before = await isInGroup(db, p.chat_id, p.phone);
+  if (before) return '';
+  if (before === false) await addAgain(p.chat_id, p);
+  const now = before === false ? await isInGroup(db, p.chat_id, p.phone) : null;
+  if (now) return '';
+  await setWaiting(db, p.chat_id, { invite: link, since: new Date().toISOString(), tried: before === false });
+  if (now === null) return `\n⚠️ לא הצלחנו לבדוק אם ${p.first_name} בקבוצה. ההודעות מחכות עד שנדע בוודאות. הקישור: ${link}`;
+  const sent = await sendInvite(db, p, link);
+  return `\n⚠️ ${p.first_name} לא בקבוצה, כנראה בגלל הגדרות הפרטיות בוואטסאפ. ${sent ? 'שלחנו בפרטי קישור הצטרפות' : `צריך לשלוח את הקישור בפרטי: ${link}`}. הודעת הפתיחה תצא רק אחרי ההצטרפות.`;
+}
+
+/** Waiting for him. Joined: the opening message now, and the 5 days from the next Sunday. True = still waiting. */
+async function stillWaiting(db: SupabaseClient, p: Row, w: Waiting): Promise<boolean> {
+  let inside = await isInGroup(db, p.chat_id, p.phone);
+  if (inside === false && !w.tried) {
+    await setWaiting(db, p.chat_id, { ...w, tried: true });
+    await addAgain(p.chat_id, p);
+    inside = await isInGroup(db, p.chat_id, p.phone);
+  }
+  if (!inside) {
+    if (!w.reminded && Date.now() - new Date(w.since).getTime() > 6 * 60 * MIN) {
+      await setWaiting(db, p.chat_id, { ...w, tried: true, reminded: true });
+      await alertPartners(db, `⚠️ ליווי 5 ימים: ${p.full_name || p.first_name} עדיין לא בקבוצה. הקישור: ${w.invite}`);
+    }
+    return true;
+  }
+  // Joined after Saturday evening: the next Sunday, like whoever pays then.
+  const next = startDateFor();
+  const start = next > p.start_date ? next : p.start_date;
+  if (start !== p.start_date) await db.from('challenge_participants').update({ start_date: start }).eq('id', p.id);
+  p.start_date = start;
+  const { error } = await db.from('challenge_schedule').upsert(scheduleRows(p, new Date()).map((x) => ({ ...x, status: 'pending', detail: null })), { onConflict: 'participant_id,kind,day' });
+  if (error) {
+    console.error('[challenge] schedule after joining failed', error.message);
+    return true;
+  }
+  await setWaiting(db, p.chat_id, null);
+  await alertPartners(db, `✅ ליווי 5 ימים: ${p.full_name || p.first_name} בקבוצה. הודעת הפתיחה יוצאת עכשיו, ומתחילים ב-${start.split('-').reverse().join('.')}.`);
+  return false;
+}
+
 // ── Opening a group (from a one-off request in bot_settings) ─────────────────
 
 interface OpenRequest { name?: string; phones?: string[]; participant?: Row }
@@ -164,12 +268,14 @@ interface OpenRequest { name?: string; phones?: string[]; participant?: Row }
 export async function createChallengeGroup(db: SupabaseClient, req: OpenRequest): Promise<{ chat_id?: string; invite?: string | null; error?: string }> {
   const fail = async (why: string, extra: Row = {}) => {
     console.error('[challenge] open failed', why);
-    await alertPartners(db, `⚠️ אתגר: פתיחת הקבוצה "${req.name}" נכשלה. לא ננסה שוב לבד. בדקו בוואטסאפ אם הקבוצה בכל זאת נפתחה.`);
+    await alertPartners(db, `⚠️ אתגר: פתיחת הקבוצה "${req.name}" ${why === 'not on WhatsApp' ? 'לא התחילה: למספר הזה אין וואטסאפ. בדקו את המספר בטבלה.' : 'נכשלה. לא ננסה שוב לבד. בדקו בוואטסאפ אם הקבוצה בכל זאת נפתחה.'}`);
     return { ...extra, error: why };
   };
   const part = (req.participant ?? {}) as Row;
   const phones = [...new Set(((req.phones ?? []) as string[]).map(digits).filter(Boolean))];
   if (!req.name || !phones.length || !part.first_name || !part.phone || !part.start_date) return await fail('missing details');
+  // Saved first: whoever lets only contacts add him may still be left out, but most are not.
+  if (!(await saveContact(part.phone, part.first_name, part.full_name ?? null))) return await fail('not on WhatsApp');
   const res = await fetch(greenUrl('createGroup'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -188,12 +294,8 @@ export async function createChallengeGroup(db: SupabaseClient, req: OpenRequest)
   }, { onConflict: 'chat_id' });
   if (q.error) return await fail(`participant row: ${q.error.message}`, opened);
   const logo = await setLogo(chatId);
-  // Someone who doesn't let others add him to groups isn't in it: one of us sends him the link.
-  const info = await fetch(greenUrl('getGroupData'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId: chatId }) })
-    .then((x) => (x.ok ? x.json() : null)).catch(() => null) as Row | null;
-  const missing = Array.isArray(info?.participants) && info!.participants.length < phones.length + 1;
-  const link = opened.invite ?? info?.groupInviteLink ?? '';
-  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.${logo ? '' : ' הלוגו לא עלה, צריך לשים אותו ידנית.'}${missing ? `\n⚠️ לא כולם צורפו. בדקו מי חסר ושלחו לו את הקישור: ${link}` : ''}`);
+  const waiting = await waitForHim(db, { ...part, chat_id: chatId }, opened.invite ?? '');
+  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.${logo ? '' : ' הלוגו לא עלה, צריך לשים אותו ידנית.'}${waiting}`);
   return opened;
 }
 
@@ -250,9 +352,12 @@ export async function challengeTick(db: SupabaseClient) {
   } else result.opened = await openNextSignup(db);
 
   const { data: participants } = await db.from('challenge_participants').select('*').eq('status', 'active');
+  const waiting = await waitingList(db);
   for (const p of (participants ?? []) as Row[]) {
     const { data: group } = await db.from('whatsapp_groups').select('bot_enabled, draft_mode, kind').eq('chat_id', p.chat_id).maybeSingle();
     if (!group || group.kind !== 'challenge') continue;
+    const w = waiting[p.chat_id];
+    if (w && (await stillWaiting(db, p, w))) continue;
     await ensureSchedule(db, p);
     await maybeFinish(db, p);
     if (group.bot_enabled && !group.draft_mode) await alertIfSilent(db, p);
@@ -269,6 +374,18 @@ export async function challengeTick(db: SupabaseClient) {
         await db.from('challenge_schedule').update({ status: 'skipped', detail: fresh?.paused_at ? 'paused' : 'off' }).eq('id', s.id).eq('status', 'pending');
         result.skipped++;
         continue;
+      }
+      // The first message: he must be there to see it. Green API doesn't answer: the next tick, for up to an hour.
+      if (s.kind === 'opening' && !p.is_test) {
+        const inside = await isInGroup(db, p.chat_id, p.phone);
+        if (inside === false) {
+          const { data: link } = await db.from('challenge_signups').select('invite').eq('chat_id', p.chat_id).maybeSingle();
+          const note = await waitForHim(db, fresh, link?.invite || (await green('getGroupData', { groupId: p.chat_id })).body.groupInviteLink || '');
+          if (note) {
+            await alertPartners(db, `ליווי 5 ימים:${note}`);
+            break;
+          }
+        } else if (inside === null && now - new Date(s.due_at).getTime() < 60 * MIN) break;
       }
       // Claim.
       const { data: claimed } = await db.from('challenge_schedule').update({ status: 'sending' }).eq('id', s.id).eq('status', 'pending').select('id');
