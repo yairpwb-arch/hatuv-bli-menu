@@ -13,7 +13,8 @@
 //   { job: 'approve_plan', draft_id }                admin: write an approved plan into the app
 //
 // Auth: x-cron-secret = PUSH_CRON_SECRET (the same secret as the notifications),
-// or an admin's session.
+// or an admin's session. The leads sheet's script has its own key, good for { job: 'challenge_signups' }
+// only: we keep just its SHA-256 (bot_settings.challenge_sheet_key).
 
 import Anthropic from 'npm:@anthropic-ai/sdk';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
@@ -22,6 +23,7 @@ import { buildPrompt, runModel } from '../whatsapp-webhook/brain.ts';
 import { proactive, replies } from './talk.ts';
 import { challengeLogo, challengeTick } from './challenge.ts';
 import { challengeEval } from './challengeEval.ts';
+import { challengeSignups } from './challengeSignups.ts';
 import { approveDraft, jobPlans, startBuild } from '../whatsapp-webhook/planBuilder.ts';
 
 type Row = Record<string, any>;
@@ -327,6 +329,18 @@ async function jobEvalCase(body: Row) {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  const sheetKey = req.headers.get('x-sheet-key');
+  if (sheetKey) {
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sheetKey)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const { data: kept } = await db.from('bot_settings').select('value').eq('key', 'challenge_sheet_key').maybeSingle();
+    if (sheetKey.length < 32 || !kept?.value || kept.value !== hash) return json({ error: 'unauthorized' }, 401);
+    try {
+      return json(await challengeSignups(db, await req.json()));
+    } catch (err) {
+      console.error('[bot-jobs] challenge_signups', err instanceof Error ? err.message : err);
+      return json({ error: 'failed' }, 500);
+    }
+  }
   let allowed = !!CRON_SECRET && req.headers.get('x-cron-secret') === CRON_SECRET;
   let adminId: string | null = null;
   if (!allowed) {

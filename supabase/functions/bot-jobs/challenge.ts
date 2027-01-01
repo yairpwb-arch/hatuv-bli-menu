@@ -15,6 +15,7 @@ import {
   noonReminder, opening, weighFinalMorning, weighFirstEve, weighFirstMorning,
 } from '../_shared/challengeMessages.ts';
 import type { Gender } from '../_shared/challengeMessages.ts';
+import { openNextSignup } from './challengeSignups.ts';
 
 type Row = Record<string, any>;
 const MIN = 60_000;
@@ -157,6 +158,45 @@ export async function challengeLogo(db: SupabaseClient) {
 
 // ── Opening a group (from a one-off request in bot_settings) ─────────────────
 
+interface OpenRequest { name?: string; phones?: string[]; participant?: Row }
+
+/** Creates the group and its rows, and tells us. The caller has claimed it already; it's never tried again by itself. */
+export async function createChallengeGroup(db: SupabaseClient, req: OpenRequest): Promise<{ chat_id?: string; invite?: string | null; error?: string }> {
+  const fail = async (why: string, extra: Row = {}) => {
+    console.error('[challenge] open failed', why);
+    await alertPartners(db, `⚠️ אתגר: פתיחת הקבוצה "${req.name}" נכשלה. לא ננסה שוב לבד. בדקו בוואטסאפ אם הקבוצה בכל זאת נפתחה.`);
+    return { ...extra, error: why };
+  };
+  const part = (req.participant ?? {}) as Row;
+  const phones = [...new Set(((req.phones ?? []) as string[]).map(digits).filter(Boolean))];
+  if (!req.name || !phones.length || !part.first_name || !part.phone || !part.start_date) return await fail('missing details');
+  const res = await fetch(greenUrl('createGroup'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groupName: req.name, chatIds: phones.map((p) => `${p}@c.us`) }),
+  }).catch(() => null);
+  const body = res ? ((await res.json().catch(() => ({}))) as Row) : {};
+  if (!res?.ok || !body.chatId) return await fail(`createGroup ${res?.status ?? 'no response'}`);
+  const chatId = body.chatId as string;
+  const opened = { chat_id: chatId, invite: (body.groupInviteLink ?? null) as string | null };
+  const g = await db.from('whatsapp_groups').upsert({ chat_id: chatId, name: req.name, user_id: null, kind: 'challenge', bot_enabled: true, draft_mode: false }, { onConflict: 'chat_id' });
+  if (g.error) return await fail(`group row: ${g.error.message}`, opened);
+  const q = await db.from('challenge_participants').upsert({
+    chat_id: chatId, first_name: part.first_name, full_name: part.full_name ?? null, gender: part.gender ?? null, phone: digits(part.phone),
+    hardest: part.hardest ?? null, start_weight: part.start_weight ?? null, start_date: part.start_date, is_test: !!part.is_test,
+    group_opened_at: new Date().toISOString(),
+  }, { onConflict: 'chat_id' });
+  if (q.error) return await fail(`participant row: ${q.error.message}`, opened);
+  const logo = await setLogo(chatId);
+  // Someone who doesn't let others add him to groups isn't in it: one of us sends him the link.
+  const info = await fetch(greenUrl('getGroupData'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId: chatId }) })
+    .then((x) => (x.ok ? x.json() : null)).catch(() => null) as Row | null;
+  const missing = Array.isArray(info?.participants) && info!.participants.length < phones.length + 1;
+  const link = opened.invite ?? info?.groupInviteLink ?? '';
+  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.${logo ? '' : ' הלוגו לא עלה, צריך לשים אותו ידנית.'}${missing ? `\n⚠️ לא כולם צורפו. בדקו מי חסר ושלחו לו את הקישור: ${link}` : ''}`);
+  return opened;
+}
+
 /**
  * bot_settings.challenge_open_request = { name, phones: [..], participant: {...} } creates the group
  * through Green API and the participant's rows. One group per tick (Green API: one every 5 minutes).
@@ -177,35 +217,10 @@ async function openRequested(db: SupabaseClient) {
   // was lost must not open again and again (WhatsApp blocks numbers for that, and all our bots use it).
   const { data: mine } = await save({ ...req, state: 'opening', at: new Date().toISOString() }).is('value->>state', null).select('key');
   if (!mine?.length) return;
-  const fail = async (why: string, extra: Row = {}) => {
-    console.error('[challenge] open failed', why);
-    await save({ ...req, ...extra, state: 'failed', error: why, at: new Date().toISOString() });
-    await alertPartners(db, `⚠️ אתגר: פתיחת הקבוצה "${req.name}" נכשלה. לא ננסה שוב לבד. בדקו בוואטסאפ אם הקבוצה בכל זאת נפתחה.`);
-  };
-
-  const part = (req.participant ?? {}) as Row;
-  const phones = ((req.phones ?? []) as string[]).map(digits).filter(Boolean);
-  if (!req.name || !phones.length || !part.first_name || !part.phone || !part.start_date) return await fail('missing details');
-  const res = await fetch(greenUrl('createGroup'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ groupName: req.name, chatIds: phones.map((p) => `${p}@c.us`) }),
-  }).catch(() => null);
-  const body = res ? ((await res.json().catch(() => ({}))) as Row) : {};
-  if (!res?.ok || !body.chatId) return await fail(`createGroup ${res?.status ?? 'no response'}`);
-  const chatId = body.chatId as string;
-  const opened = { chat_id: chatId, invite: body.groupInviteLink ?? null };
-  const g = await db.from('whatsapp_groups').upsert({ chat_id: chatId, name: req.name, user_id: null, kind: 'challenge', bot_enabled: true, draft_mode: false }, { onConflict: 'chat_id' });
-  if (g.error) return await fail(`group row: ${g.error.message}`, opened);
-  const q = await db.from('challenge_participants').upsert({
-    chat_id: chatId, first_name: part.first_name, full_name: part.full_name ?? null, gender: part.gender ?? null, phone: digits(part.phone),
-    hardest: part.hardest ?? null, start_weight: part.start_weight ?? null, start_date: part.start_date, is_test: !!part.is_test,
-    group_opened_at: new Date().toISOString(),
-  }, { onConflict: 'chat_id' });
-  if (q.error) return await fail(`participant row: ${q.error.message}`, opened);
-  await save({ done: true, state: 'done', ...opened, at: new Date().toISOString() });
-  const logo = await setLogo(chatId);
-  await alertPartners(db, `✅ נפתחה קבוצת אתגר "${req.name}". ההודעות הקבועות מתוזמנות לפי תאריך ההתחלה ${part.start_date}.${logo ? '' : ' הלוגו לא עלה, צריך לשים אותו ידנית.'}`);
+  const out = await createChallengeGroup(db, req);
+  const { error, ...opened } = out;
+  if (error) await save({ ...req, ...opened, state: 'failed', error, at: new Date().toISOString() });
+  else await save({ done: true, state: 'done', ...opened, at: new Date().toISOString() });
 }
 
 // ── Silent for two days ──────────────────────────────────────────────────────
@@ -232,7 +247,7 @@ export async function challengeTick(db: SupabaseClient) {
   if (hadRequest && !hadRequest.done && hadRequest.state !== 'failed') {
     await openRequested(db);
     result.opened = true;
-  }
+  } else result.opened = await openNextSignup(db);
 
   const { data: participants } = await db.from('challenge_participants').select('*').eq('status', 'active');
   for (const p of (participants ?? []) as Row[]) {
