@@ -247,6 +247,12 @@ test('joining: left out: the link to us, nothing is sent until he is in, then th
   ok(opening().length === 1 && !Object.keys(waiting()).length && T.challenge_schedule.filter((s) => s.status === 'pending').length === 15, 'joined');
 });
 test('joining: the link goes to him in private only with an approved wording', async () => { fresh(); members = [...OURS]; T.bot_settings.push({ key: 'challenge_invite_text', value: { f: 'היי {name} {link}' } }); await open1(); await challengeTick(db); ok(sent.filter((s) => s.to === DC).length === 1 && sent.find((s) => s.to === DC)!.text === 'היי דנה l', 'link'); });
+test('joining: already waiting when the wording is approved: the link once, and not if he is in', async () => {
+  const text = { key: 'challenge_invite_text', value: { f: 'היי {name} {link}' } };
+  fresh(); members = [...OURS]; await open1(); await challengeTick(db); T.bot_settings.push(text); for (let i = 0; i < 4; i++) await challengeTick(db);
+  ok(sent.filter((s) => s.to === DC).length === 1 && waiting()['new@g.us'].invited, 'once');
+  fresh(); members = [...OURS]; await open1(); T.bot_settings.push(text); members = [...OURS, DC]; await challengeTick(db); ok(!sent.some((s) => s.to === DC) && opening().length === 1, 'already in');
+});
 test('joining: a hidden number counts as him', async () => { fresh(); members = [...OURS, '123@lid']; await open1(); ok(!Object.keys(waiting()).length, 'lid'); });
 test('joining: Green API does not say: we wait, and go on when it does', async () => { fresh(); groupDown = true; await open1(); await challengeTick(db); ok(waiting()['new@g.us'] && !opening().length, 'unknown'); groupDown = false; await challengeTick(db); ok(opening().length === 1, 'known'); });
 test('joining: an older group he is not in: the opening waits for him too', async () => { fresh(); await open1(); await challengeTick(db); members = [...OURS]; openingDue(); await challengeTick(db); ok(!opening().length && waiting()['new@g.us'], 'waits'); members = [...OURS, DC]; await challengeTick(db); ok(opening().length === 1, 'sent'); });

@@ -166,7 +166,7 @@ export async function challengeLogo(db: SupabaseClient) {
 // for is kept in bot_settings.challenge_not_joined: { [chat_id]: Waiting }.
 
 const WAITING_KEY = 'challenge_not_joined';
-interface Waiting { invite: string; since: string; tried?: boolean; reminded?: boolean }
+interface Waiting { invite: string; since: string; tried?: boolean; invited?: boolean; reminded?: boolean }
 const waitingList = async (db: SupabaseClient) => (await setting<Record<string, Waiting>>(db, WAITING_KEY)) ?? {};
 async function setWaiting(db: SupabaseClient, chatId: string, w: Waiting | null) {
   const all = { ...(await waitingList(db)) };
@@ -227,6 +227,7 @@ async function waitForHim(db: SupabaseClient, p: Row, link: string): Promise<str
   await setWaiting(db, p.chat_id, { invite: link, since: new Date().toISOString(), tried: before === false });
   if (now === null) return `\n⚠️ לא הצלחנו לבדוק אם ${p.first_name} בקבוצה. ההודעות מחכות עד שנדע בוודאות. הקישור: ${link}`;
   const sent = await sendInvite(db, p, link);
+  if (sent) await setWaiting(db, p.chat_id, { invite: link, since: new Date().toISOString(), tried: true, invited: true });
   return `\n⚠️ ${p.first_name} לא בקבוצה, כנראה בגלל הגדרות הפרטיות בוואטסאפ. ${sent ? 'שלחנו בפרטי קישור הצטרפות' : `צריך לשלוח את הקישור בפרטי: ${link}`}. הודעת הפתיחה תצא רק אחרי ההצטרפות.`;
 }
 
@@ -239,6 +240,15 @@ async function stillWaiting(db: SupabaseClient, p: Row, w: Waiting): Promise<boo
     inside = await isInGroup(db, p.chat_id, p.phone);
   }
   if (!inside) {
+    // The link, once (marked before it is sent). Only when we know he isn't in.
+    if (inside === false && !w.invited && (await setting(db, 'challenge_invite_text'))) {
+      w = { ...w, tried: true, invited: true };
+      await setWaiting(db, p.chat_id, w);
+      const sent = await sendInvite(db, p, w.invite);
+      console.log(`[challenge] invite ${p.chat_id}: ${sent}`);
+      await alertPartners(db, `ליווי 5 ימים: ${sent ? `שלחנו ל${p.full_name || p.first_name} בפרטי קישור הצטרפות לקבוצה` : `הקישור ל${p.full_name || p.first_name} לא נשלח. שלחו לו אתם: ${w.invite}`}.`);
+      return true;
+    }
     if (!w.reminded && Date.now() - new Date(w.since).getTime() > 6 * 60 * MIN) {
       await setWaiting(db, p.chat_id, { ...w, tried: true, reminded: true });
       await alertPartners(db, `⚠️ ליווי 5 ימים: ${p.full_name || p.first_name} עדיין לא בקבוצה. הקישור: ${w.invite}`);
