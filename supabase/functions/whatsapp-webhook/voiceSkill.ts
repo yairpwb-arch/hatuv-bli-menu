@@ -470,7 +470,8 @@ const NOT_ONLY = /לא רק [^.\n]{1,40} אלא גם/g;
 const EMOJI = /[\u{1F300}-\u{1F3FA}\u{1F400}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export type LintMode = 'chat' | 'instruction';
+/** long = one longer chat message (shape.ts): the same voice, without the limits of short messages. */
+export type LintMode = 'chat' | 'instruction' | 'long';
 
 /** The linter's findings, in Hebrew (empty = clean). Each line is one WhatsApp message. */
 export function lintVoice(text: string, mode: LintMode = 'chat'): string[] {
@@ -486,7 +487,7 @@ export function lintVoice(text: string, mode: LintMode = 'chat'): string[] {
   }
   if (NOT_X_BUT_Y.test(text)) issues.push("מבנה 'זה לא X, זה Y'.");
   const nOnly = (text.match(NOT_ONLY) ?? []).length;
-  if (nOnly > 1 || (nOnly && mode !== 'chat')) issues.push("'לא רק... אלא גם': מותר לכל היותר פעם אחת, ורק בצ'אט.");
+  if (nOnly > 1 || (nOnly && mode === 'instruction')) issues.push("'לא רק... אלא גם': מותר לכל היותר פעם אחת, ורק בצ'אט.");
   if (text.includes('**') || /^#+ /m.test(text)) issues.push('Markdown (כוכביות כפולות או כותרות). בוואטסאפ זה לא קיים.');
   if (text.includes('“') || text.includes('”')) issues.push('מירכאות מסולסלות.');
   const emojiLines = lines.filter((l) => (l.match(EMOJI) ?? []).length > 0);
@@ -494,9 +495,14 @@ export function lintVoice(text: string, mode: LintMode = 'chat'): string[] {
     issues.push(`יותר מדי אימוג'י: ${emojiLines.length} מתוך ${lines.length} הודעות. אצל יאיר בערך 1 ל-20.`);
   }
   for (const l of lines) if ((l.match(EMOJI) ?? []).length > 2) issues.push(`יותר מ-2 אימוג'י בהודעה אחת: '${l.slice(0, 40)}'`);
-  if (mode === 'chat') {
+  if (mode !== 'instruction') {
     const periods = lines.filter((l) => l.trimEnd().endsWith('.'));
     if (periods.length) issues.push(`${periods.length} הודעות נגמרות בנקודה. יאיר כמעט אף פעם לא שם נקודה בסוף.`);
+    if (mode === 'long') {
+      const n = text.split(',').length - 1;
+      if (n > 3) issues.push(`${n} פסיקים בהודעה אחת. יאיר מחבר משפטים בלי פסיק.`);
+      return issues;
+    }
     const words = (l: string) => l.split(/\s+/).filter(Boolean).length;
     const long = lines.filter((l) => words(l) > 20);
     if (long.length) issues.push(`${long.length} הודעות של יותר מ-20 מילים. בצ'אט כדאי לפצל להודעות קצרות.`);

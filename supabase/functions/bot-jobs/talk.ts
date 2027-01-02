@@ -11,6 +11,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { buildPrompt, composeReply, maxParts, missingDays, runModel, toReply } from '../whatsapp-webhook/brain.ts';
+import { pickShape } from '../whatsapp-webhook/shape.ts';
 import { TEST_GROUP_ID, alertHandoff, deliver, mayTalk, reactToLatest, readChat, sendTyping } from '../_shared/wa.ts';
 import { REVIEW_OPEN_TASK, afterReply, openReview, reviewDue, reviewTimeouts, startReview } from '../whatsapp-webhook/workouts.ts';
 import { requestFromGroup } from '../whatsapp-webhook/planBuilder.ts';
@@ -340,9 +341,10 @@ export async function proactive(db: SupabaseClient) {
     if (survey) {
       const w = await weekData(db, g.user_id);
       const prompt = await buildPrompt(db, g.chat_id, g.user_id, 'השאלון השבועי, הרגלים לשפר', false, undefined, undefined, TASKS.survey, `${survey}\n\nמהאפליקציה:\n${w.text}`);
-      const { text, refused } = await runModel(db, prompt, { chatId: g.chat_id, userId: g.user_id });
+      const shape = await pickShape(db, g.chat_id);
+      const { text, refused, model } = await runModel(db, prompt, { chatId: g.chat_id, userId: g.user_id, shape });
       if (!text && !refused) continue; // the model failed: tried again in 15 minutes
-      const { parts, handoff } = refused ? { parts: [], handoff: false } : toReply(text, 8);
+      const { parts, handoff } = refused ? { parts: [], handoff: false } : toReply(text, shape ? maxParts(model, g.chat_id, { shape, text }) : 8);
       // Logged even when nothing went out, so it isn't tried again every 15 minutes.
       await db.from('bot_proactive').insert({ chat_id: g.chat_id, user_id: g.user_id, kind: 'survey', text: parts.join('\n---\n') });
       if (parts.length) {
@@ -512,8 +514,10 @@ export async function proactive(db: SupabaseClient) {
         `אחר כך, אם זה עדיין מתאים: ${task}`;
     }
     const prompt = await buildPrompt(db, g.chat_id, g.user_id, query, false, undefined, undefined, task, extra);
-    const { text, refused, model } = await runModel(db, prompt, { chatId: g.chat_id, userId: g.user_id });
-    const { parts, handoff } = refused ? { parts: [], handoff: false } : toReply(text, maxParts(model, g.chat_id));
+    // A task that asks for one message (a single question, "שבת שלום") stays as it is.
+    const shape = task.includes('הודעה אחת') ? undefined : await pickShape(db, g.chat_id);
+    const { text, refused, model } = await runModel(db, prompt, { chatId: g.chat_id, userId: g.user_id, shape });
+    const { parts, handoff } = refused ? { parts: [], handoff: false } : toReply(text, maxParts(model, g.chat_id, { shape, text }));
     if (!parts.length) {
       // The opening never went out: no review hanging open.
       if (opensReview) await db.from('bot_workout_reviews').update({ status: 'cancelled', closed_at: new Date().toISOString() }).eq('user_id', g.user_id).eq('status', 'interview');

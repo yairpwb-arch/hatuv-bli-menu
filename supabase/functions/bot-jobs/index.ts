@@ -23,6 +23,7 @@ import { buildPrompt, runModel } from '../whatsapp-webhook/brain.ts';
 import { proactive, replies } from './talk.ts';
 import { challengeLogo, challengeTick } from './challenge.ts';
 import { challengeEval } from './challengeEval.ts';
+import { lengthEval } from './lengthEval.ts';
 import { challengeSignups } from './challengeSignups.ts';
 import { approveDraft, jobPlans, startBuild } from '../whatsapp-webhook/planBuilder.ts';
 
@@ -366,6 +367,7 @@ Deno.serve(async (req) => {
     if (job === 'plans') return json(await jobPlans(db));
     if (job === 'challenge') return json(await challengeTick(db));
     if (job === 'challenge_logo') return json(await challengeLogo(db));
+    if (job === 'length_eval') return json(await lengthEval(db));
     if (job === 'challenge_eval') return json(await challengeEval(db));
     if (job === 'build_plan' && body.user_id) {
       // The first plan if there are no workout days yet, else a request (add / replace days).

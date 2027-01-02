@@ -11,6 +11,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { buildPrompt, maxParts, runModel, toReply } from './brain.ts';
+import { pickShape } from './shape.ts';
 import { TEST_GROUP_ID, alertPhones, deliver, sendAndLog } from '../_shared/wa.ts';
 import { pendingPlan, planCoachTurn } from './planBuilder.ts';
 
@@ -576,9 +577,10 @@ export async function coachTurn(db: SupabaseClient, coachChat: string, text: str
 /** The bot opens the review in the trainee's group (a coach asked, or it's time). */
 export async function openInGroup(db: SupabaseClient, chatId: string, userId: string) {
   const prompt = await buildPrompt(db, chatId, userId, 'בדיקת אימון: איך הולכים לך האימונים', false, undefined, undefined, REVIEW_OPEN_TASK);
-  const { text, refused, model } = await runModel(db, prompt, { chatId, userId });
+  const shape = await pickShape(db, chatId);
+  const { text, refused, model } = await runModel(db, prompt, { chatId, userId, shape });
   if (refused) return false;
-  const { parts } = toReply(text, maxParts(model, chatId));
+  const { parts } = toReply(text, maxParts(model, chatId, { shape, text }));
   if (!parts.length) return false;
   await deliver(db, chatId, userId, parts);
   return true;

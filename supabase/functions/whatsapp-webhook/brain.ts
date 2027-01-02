@@ -12,6 +12,7 @@ import { REVIEW_END_TAG, REVIEW_START_TAG, reviewSection } from './workouts.ts';
 import { TODAY_TIME_RE, type TodayTime, readTodayTimes } from './schedule.ts';
 import { WATCHED_TAG, latestStage } from './content.ts';
 import { lessonsSection } from './lessons.ts';
+import { type Shape, lintShape, maxPartsFor, pickShape, shapeTask } from './shape.ts';
 import { RULES_WITH_SKILL, YAIR_SKILL, fixMechanics, lintModeOf, lintVoice, voiceLines } from './voiceSkill.ts';
 
 /**
@@ -368,13 +369,14 @@ export async function runModel(
   prompt: PromptParts,
   opts: ModelOpts = {},
 ): Promise<ModelOut> {
+  if (opts.shape) prompt = { ...prompt, user: prompt.user + shapeTask(opts.shape) };
   const out = await runModelOnce(db, prompt, opts);
   // The skill's step 3 (its linter) on an answer in the test group.
   if ((opts.kind ?? 'reply') !== 'reply' || !usesYairSkill(opts.chatId) || !out.text || out.refused || out.text.includes('[שקט]')) return out;
   return voiceCheck(db, prompt, opts, out);
 }
 
-type ModelOpts = { model?: string; kind?: 'reply' | 'eval' | 'review'; chatId?: string | null; userId?: string | null };
+type ModelOpts = { model?: string; kind?: 'reply' | 'eval' | 'review'; chatId?: string | null; userId?: string | null; shape?: Shape };
 type ModelOut = { text: string; refused: boolean; cost: number; model: string };
 
 /**
@@ -383,7 +385,7 @@ type ModelOut = { text: string; refused: boolean; cost: number; model: string };
  * The rewrite is kept only if it lints no worse.
  */
 async function voiceCheck(db: SupabaseClient, prompt: PromptParts, opts: ModelOpts, first: ModelOut): Promise<ModelOut> {
-  const lint = (t: string) => lintVoice(voiceLines(t), lintModeOf(t));
+  const lint = (t: string) => (opts.shape ? lintShape(t, opts.shape) : lintVoice(voiceLines(t), lintModeOf(t)));
   const draft = fixMechanics(first.text);
   const issues = lint(draft);
   if (!issues.length) return { ...first, text: draft };
@@ -428,7 +430,8 @@ async function runModelOnce(db: SupabaseClient, prompt: PromptParts, opts: Model
 }
 
 /** At most this many messages in an answer (more are joined into the last one, nothing is lost). */
-export const maxParts = (model: string, chatId?: string | null) =>
+export const maxParts = (model: string, chatId?: string | null, shaped?: { shape?: Shape; text: string }) =>
+  shaped?.shape ? maxPartsFor(shaped.text, shaped.shape) :
   // The skill sends a thought as a burst of short messages.
   usesYairSkill(chatId) ? 8 : model.startsWith('gpt-') ? 6 : 4;
 
@@ -516,7 +519,8 @@ export async function composeReply(
 ): Promise<Reply> {
   const prompt = await buildPrompt(db, chatId, userId, latest, everyoneIsClient);
   // A refusal that the fallback didn't rescue is just silence.
-  const { text, refused, model } = await runModel(db, prompt, { chatId, userId });
+  const shape = await pickShape(db, chatId);
+  const { text, refused, model } = await runModel(db, prompt, { chatId, userId, shape });
   if (refused) return { parts: [], handoff: false };
-  return toReply(text, maxParts(model, chatId));
+  return toReply(text, maxParts(model, chatId, { shape, text }));
 }
